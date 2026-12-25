@@ -1,0 +1,105 @@
+# Measured results
+
+Measured on 2026-12-23 for release 0.2.0 on one Linux amd64 machine: 12 logical CPUs, 31 GiB of memory, one SATA SSD, Docker 29.10.2 with overlay2. The machine was in normal desktop use and ran other containers, including a permanent Kyrn instance. Expect other times elsewhere. These are observations from a few runs, not guarantees.
+
+Unless stated otherwise, the results below, 24 recorded runs, belong to one revision of the sources. Its functional fingerprint (every public file except Markdown) is
+
+`f54073d3a0d343a7354b621e1cdbc6d843d7752171b7ea7c4d7e5c8df3b4e137`
+
+## Tests without a cluster
+
+`tests/run.sh static charts controls safety deploy-order app preflight`: 472 pass in 134 s. This includes 159 safety checks against simulated Docker, kind and kubectl commands, and 45 unit and 26 integration tests of the application with the race detector.
+
+### Interrupted tests
+
+Measured on 2026-12-24 with real containers. `tests/app.sh` and `tests/preflight.sh` were stopped after fixed times and at chosen moments, among them while passwords were being written and while Docker was creating a container or network. Signals went to the script alone, to its whole process group as with Ctrl-C, or came from a terminal that was closed. The scripts were started directly, through `tests/run.sh` and, for the application tests, through `make`.
+
+| Revision (functional fingerprint) | Signals | Interruptions | Something left behind |
+|---|---|---|---|
+| `f54073d3…`, the one above | `INT`, `TERM` | 30, application tests only | 5 |
+| `af0e0316…` | `INT`, `TERM` | 34, application tests only | 0 |
+| `af0e0316…` | `HUP`, repeated `INT` and `TERM`, and the preflight tests | 37, aimed at suspected gaps | 15 |
+| `2fbc71e5…`, the current one | `INT`, `TERM`, `HUP`, also repeated | 214 | 0 |
+
+The rows aim at different moments, so their rates cannot be compared. Three causes were corrected, all of them in these two test scripts: Docker completes a creation after its client was killed, `SIGHUP` was not handled, and a repeated Ctrl-C could end the Docker commands of the cleanup itself. In the current revision all 214 interruptions ended with status 130, 143 or 129 and left no container, network, volume, process or private directory.
+
+The complete fingerprints are `af0e0316b2e4679ed4b8eca397a9d360f0d07e63633dbed24a19a75af1be154b` and `2fbc71e5af0c9dfd879260c64b04479952cb8041c1874cb9fbbb9a9fb8e4779f`. For the current one, `tests/run.sh static app preflight` was repeated: 130 pass. The other results on this page were not repeated, because nothing that is deployed and no other test uses these two scripts. `SIGKILL` cannot be handled; see [what remains](../docs/operations.md#interrupted-application-tests).
+
+## Foundation cycles
+
+Each cycle creates a cluster with a new identity, tests it, repeats setup, checks drift, and removes everything twice. Downloads were cached.
+
+| Cycle | Setup | Tests | Repeat checks | Peak node memory | Peak CPU | Peak Docker disk growth | Result |
+|---|---|---|---|---|---|---|---|
+| full 1 | 110 s | 19 s | 24 s | 2.8 GiB | 5.6 cores | 6.7 GiB | 48 pass |
+| full 2 | 139 s | 20 s | 25 s | 1.8 GiB | 7.9 cores | 6.9 GiB | 48 pass |
+| full 3 | 126 s | 20 s | 24 s | 1.7 GiB | 6.8 cores | 6.8 GiB | 48 pass |
+| lite 1 | 99 s | 21 s | 24 s | 1.4 GiB | 6.8 cores | 4.6 GiB | 46 pass, 1 skipped |
+
+The skipped check needs two workers. Every cycle left the identities of all other Docker objects unchanged.
+
+## Complete run from an isolated copy
+
+`experiments/reproduce.sh` copies the public files, then follows the README with an empty home directory, new credentials and an application image compiled from that copy.
+
+| | full, empty download cache | lite, shared downloads |
+|---|---|---|
+| `make up` | 176 s | 89 s |
+| `make deploy` | 82 s | 47 s |
+| `make verify` | 22 s | 28 s |
+| `make resilience` | 260 s | 263 s |
+| `make repeat` | 43 s | 40 s |
+| Peak node memory | 2.6 GiB | 2.1 GiB |
+| Peak Docker disk growth | 10.9 GiB | 6.6 GiB |
+| Result | 201 pass | 199 pass, 1 skipped |
+
+"Empty download cache" covers the tools, manifests and image archives of Kyrn. The kind node image and Docker's layers of the base image and Go modules were already on the machine, so a first run on a new machine takes longer. **No run on a second machine has been made.**
+
+## Faults
+
+One client sent about ten requests per second through the gateway during each fault. Three runs: full, full from the isolated copy, and lite.
+
+| Fault | Observation |
+|---|---|
+| API Pod deleted | 0 of 50 requests failed in each run |
+| One API Pod loses its database path | Removed from routing after 5.4 to 5.5 s. 18 to 22 of about 98 requests failed, spread over 11 to 13 short intervals of at most 0.4 s, because the other Pod kept answering. Returned 0.6 s after the fault ended. |
+| Database stopped on purpose | The gateway answers 503 in under 1 s once no Pod is ready. No container restarts. 505 of about 520 requests failed within 50.5 s, the length of the planned outage plus recovery. |
+| Database Pod replaced | API usable again after 3.9 to 4.5 s, data intact on the same volume |
+| Worker killed during a job | Durable result after 12.8 to 13.4 s. First delivery expired, second succeeded, one result. |
+
+With one PostgreSQL Pod, any database interruption interrupts the API. Until readiness removes a faulty API Pod, requests sent to it fail, and a request can take up to 3 s to do so.
+
+## Effect on other clusters
+
+**Creating an instance disturbs other clusters on the same disk.** During five of the seven creations, controllers of the permanent instance lost their leader election and restarted: scheduler five times, controller manager and Envoy Gateway four times each. Its etcd logged single disk flushes of up to 7.63 s in the same minutes. Everything recovered without help. No Pod was replaced, and its database, API and worker did not restart. In four of the seven creations, scheduler and controller manager of the new instance itself restarted once.
+
+The correlation in time is strong and disk contention explains it, but no controlled experiment has isolated the cause. No process was killed for lack of memory. The compressed swap of the host was in use, up to its full 4 GiB; available memory never fell below 12.7 GiB.
+
+## Test sensitivity
+
+26 defects were inserted into copies of the same revision, one at a time. The suites rejected 24. The other two disabled one of several checks that cover the same case, and the remaining checks still refused it. The suites therefore do not notice the loss of one such check alone. Both cases were rejected once more was disabled:
+
+- Linked state directory: the tests for a link, for mode 700 and for the resolved path were disabled together. A separate check before deletion stayed active and still kept the foreign directory from being removed.
+- Remote Docker endpoint: the whole check of the endpoint address, that is prefix and local socket, was disabled. The check that the daemon runs on this machine stayed active.
+
+| Area | Inserted defects | Rejected alone |
+|---|---|---|
+| Job authority: lease deadline, clock, token, check after the row lock, early reclaim, payload conflict | 6 | 6 |
+| Private state, cluster identity and removal | 9 | 8 |
+| Locking | 2 | 2 |
+| Docker endpoint and host checks | 2 | 1 |
+| Test mode and drift detection | 2 | 2 |
+| Deployment order, schema and credentials | 3 | 3 |
+| Chart contract | 2 | 2 |
+
+## Reproducing
+
+```bash
+make test
+experiments/foundation-cycles.sh full 3
+experiments/integration.sh full
+experiments/reproduce.sh full
+experiments/consolidate.sh ~/.local/state/kyrn/evidence   # totals per gate; fails on a failed run or another revision
+```
+
+Each run writes its raw results, versions and the fingerprint of the tested sources to `~/.local/state/kyrn/evidence/`.

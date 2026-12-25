@@ -1,0 +1,9 @@
+# Allowlist: only build inputs enter the context.
+*
+!go.mod
+!go.sum
+!cmd/**/*.go
+!internal/**/*.go
+!migrations/*.go
+!migrations/*.sql
+**/*_test.go

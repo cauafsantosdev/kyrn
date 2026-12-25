@@ -1,0 +1,10 @@
+image: ""               # reference image, kyrn.local/reference:src-<40 hex>
+postgresImage: ""       # digest-pinned
+appNamespace: kyrn-app
+dataNamespace: kyrn-data
+storage: 1Gi            # advisory: local volumes do not enforce capacity
+worker:
+  replicas: 1
+  lease: 15s
+  # Fault control for experiments only. Must stay "0s" in normal operation.
+  faultProcessDelay: 0s

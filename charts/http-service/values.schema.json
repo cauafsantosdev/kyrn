@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["image", "command", "args", "port", "servicePort", "workload", "autoscaling", "probes", "resources", "env", "secretMounts",
+    "route", "network", "metrics", "topologySpread", "preStopSleepSeconds", "terminationGracePeriodSeconds"],
+  "$defs": {
+    "labels": {"type": "object", "minProperties": 1, "additionalProperties": {"type": "string", "minLength": 1}},
+    "dnsLabel": {"type": "string", "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"},
+    "httpPath": {"type": "string", "pattern": "^/[A-Za-z0-9._~/-]*$", "not": {"pattern": "//|/\\.\\.?(/|$)"}},
+    "port": {"type": "integer", "minimum": 1, "maximum": 65535},
+    "hostname": {"type": "string", "maxLength": 253, "not": {"pattern": "^[0-9.]+$"},
+      "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$"},
+    "quantities": {"type": "object", "additionalProperties": false, "properties": {
+      "cpu": {"type": "string", "pattern": "^[1-9][0-9]{0,5}m?$"}, "memory": {"type": "string", "pattern": "^[1-9][0-9]{0,5}(Mi|Gi)$"}}}
+  },
+  "properties": {
+    "global": {"type": "object"},
+    "image": {
+      "type": "object", "additionalProperties": false, "required": ["repository"],
+      "properties": {
+        "repository": {"type": "string", "pattern": "^[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9._-]+)+$"},
+        "digest": {"type": "string", "pattern": "^(sha256:[0-9a-f]{64})?$"},
+        "sourceTag": {"type": "string", "pattern": "^(src-[0-9a-f]{40})?$"}
+      },
+      "oneOf": [
+        {"required": ["digest"], "properties": {"digest": {"minLength": 1}, "sourceTag": {"maxLength": 0}}},
+        {"required": ["sourceTag"], "properties": {"sourceTag": {"minLength": 1}, "digest": {"maxLength": 0}}}
+      ]
+    },
+    "command": {"type": "array", "items": {"type": "string"}},
+    "args": {"type": "array", "items": {"type": "string"}},
+    "port": {"type": "integer", "minimum": 1024, "maximum": 65535},
+    "servicePort": {"$ref": "#/$defs/port"},
+    "workload": {"type": "object", "additionalProperties": false, "required": ["kind", "canarySteps"], "properties": {
+      "kind": {"enum": ["Deployment", "Rollout"]}, "canarySteps": {"type": "array", "items": {"type": "object"}}}},
+    "replicas": {"type": ["integer", "null"], "minimum": 1, "maximum": 20},
+    "autoscaling": {"type": "object", "additionalProperties": false, "required": ["enabled", "minReplicas", "maxReplicas", "targetCPUUtilizationPercentage"], "properties": {
+      "enabled": {"type": "boolean"}, "minReplicas": {"type": "integer", "minimum": 1}, "maxReplicas": {"type": "integer", "minimum": 1, "maximum": 20},
+      "targetCPUUtilizationPercentage": {"type": "integer", "minimum": 10, "maximum": 95}}},
+    "probes": {"type": "object", "additionalProperties": false, "required": ["startupPath", "livenessPath", "readinessPath", "readinessPeriodSeconds", "readinessFailureThreshold"], "properties": {
+      "startupPath": {"$ref": "#/$defs/httpPath"}, "livenessPath": {"$ref": "#/$defs/httpPath"}, "readinessPath": {"$ref": "#/$defs/httpPath"},
+      "readinessPeriodSeconds": {"type": "integer", "minimum": 1, "maximum": 30}, "readinessFailureThreshold": {"type": "integer", "minimum": 1, "maximum": 10}}},
+    "resources": {
+      "type": "object", "additionalProperties": false, "required": ["requests", "limits"],
+      "properties": {
+        "requests": {"allOf": [{"$ref": "#/$defs/quantities"}, {"required": ["cpu", "memory"]}]},
+        "limits": {"allOf": [{"$ref": "#/$defs/quantities"}, {"required": ["memory"]}]}}
+    },
+    "env": {
+      "type": "object",
+      "propertyNames": {"pattern": "^[A-Z][A-Z0-9_]*$",
+        "anyOf": [{"pattern": "_FILE$"}, {"not": {"pattern": "PASSWORD|PASSWD|SECRET|TOKEN|CREDENTIAL|PRIVATE_KEY|API_KEY"}}]},
+      "additionalProperties": {"type": "string"}
+    },
+    "secretMounts": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["secretName", "mountPath"],
+      "properties": {"secretName": {"$ref": "#/$defs/dnsLabel"}, "mountPath": {"type": "string", "pattern": "^/run/secrets/[a-z0-9/-]+$"}}}},
+    "route": {
+      "type": "object", "additionalProperties": false, "required": ["enabled", "gateway", "hostnames", "paths"],
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "gateway": {"type": "object", "additionalProperties": false, "required": ["name", "namespace"], "properties": {
+          "name": {"$ref": "#/$defs/dnsLabel"}, "namespace": {"$ref": "#/$defs/dnsLabel"}}},
+        "hostnames": {"type": "array", "maxItems": 16, "uniqueItems": true, "items": {"$ref": "#/$defs/hostname"}},
+        "paths": {"type": "array", "maxItems": 64, "uniqueItems": true, "items": {"$ref": "#/$defs/httpPath"}}},
+      "if": {"required": ["enabled"], "properties": {"enabled": {"const": true}}},
+      "then": {"properties": {"hostnames": {"minItems": 1}, "paths": {"minItems": 1}}}
+    },
+    "network": {"type": "object", "additionalProperties": false, "required": ["allowFrom", "allowTo"], "properties": {
+      "allowFrom": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["namespace", "podLabels"],
+        "properties": {"namespace": {"$ref": "#/$defs/dnsLabel"}, "podLabels": {"$ref": "#/$defs/labels"}}}},
+      "allowTo": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["namespace", "podLabels", "port"],
+        "properties": {"namespace": {"$ref": "#/$defs/dnsLabel"}, "podLabels": {"$ref": "#/$defs/labels"}, "port": {"$ref": "#/$defs/port"}}}}}},
+    "metrics": {"type": "object", "additionalProperties": false, "required": ["enabled", "path", "interval"], "properties": {
+      "enabled": {"type": "boolean"}, "path": {"$ref": "#/$defs/httpPath"}, "interval": {"type": "string", "pattern": "^[1-9][0-9]{0,3}s$"}}},
+    "topologySpread": {"type": "object", "additionalProperties": false, "required": ["whenUnsatisfiable"], "properties": {"whenUnsatisfiable": {"enum": ["ScheduleAnyway", "DoNotSchedule"]}}},
+    "preStopSleepSeconds": {"type": "integer", "minimum": 1, "maximum": 30},
+    "terminationGracePeriodSeconds": {"type": "integer", "minimum": 5, "maximum": 300}
+  }
+}

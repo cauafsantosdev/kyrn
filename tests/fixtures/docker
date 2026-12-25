@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Simulated Docker client for tests/safety.sh. The daemon is a directory of JSON
+# files in $WORLD. Every change is appended to $WORLD/mutations. A line
+# "<regular expression>|<exit status>|<output>" in $WORLD/faults replaces the
+# answer to matching docker commands. An executable $WORLD/hook runs before each one.
+# shellcheck disable=SC2016  # jq variables
+set -euo pipefail
+cmd="docker $*"
+echo "$cmd" >> "$WORLD/calls"
+[[ ! -x $WORLD/hook ]] || "$WORLD/hook" "$cmd"
+while IFS='|' read -r pattern status output; do
+  [[ -n $pattern && $cmd =~ $pattern ]] || continue
+  [[ -z $output ]] || printf '%b\n' "$output"
+  exit "$status"
+done < "$WORLD/faults"
+change() { echo "$cmd" >> "$WORLD/mutations"; }
+edit() { local f=$WORLD/$1; shift; jq "$@" "$f" > "$f.new" && mv "$f.new" "$f"; }
+filter='' names=0 ids=()
+parse() {
+  while (($#)); do
+    case $1 in
+      --filter) filter=$2; shift ;;
+      --format | -f) [[ $2 != *Name* ]] || names=1; shift ;;
+      -*) ;;
+      *) ids+=("$1") ;;
+    esac; shift
+  done
+}
+case "$1 ${2:-}" in
+  "context inspect") if [[ -n ${DOCKER_HOST:-} ]]; then echo "$DOCKER_HOST"; elif [[ -n ${DOCKER_CONTEXT:-} ]]; then echo "tcp://remote.test:2376"; else cat "$WORLD/endpoint"; fi ;;
+  "info "*) jq -cn --arg n "$(uname -n)" --arg k "$(uname -r)" '{ServerVersion:"0",Name:$n,KernelVersion:$k,CgroupVersion:"2",Driver:"fake",DockerRootDir:"/"}' ;;
+  "network ls") parse "${@:3}"
+    jq -r --arg f "${filter#label=}" --argjson names "$names" '.[]|select($f=="" or any(.Labels|to_entries[]; "\(.key)=\(.value)"==$f))|if $names==1 then .Name else .Id end' "$WORLD/networks" ;;
+  "network inspect") parse "${@:3}"
+    printf '%s\n' "${ids[@]}" | jq -R . | jq -s --slurpfile n "$WORLD/networks" '[.[] as $i|$n[0][]|select(.Id==$i or .Name==$i)]' | jq -e 'if length>0 then . else error("no such network") end' ;;
+  "network create") change
+    id=$(openssl rand -hex 32) label=$(printf '%s\n' "$@" | grep instance-id=)
+    edit networks --arg id "$id" --arg n "${!#}" --arg l "${label#*=}" '.+[{Id:$id,Name:$n,Labels:{"kyrn.local/instance-id":$l},IPAM:{Config:[{Subnet:"172.31.0.0/16"}]}}]'
+    echo "$id" ;;
+  "network rm") change; edit networks --arg i "$3" 'map(select(.Id!=$i))' ;;
+  "ps "*) parse "${@:2}"
+    jq -r --arg f "$filter" --argjson names "$names" --argjson all "$([[ $2 == -a* ]] && echo true || echo false)" '
+      .[]|select($all or .State.Status=="running")
+      | select($f=="" or ($f|startswith("name=")) and .Name==($f|ltrimstr("name=^")|rtrimstr("$"))
+          or ($f|startswith("label=")) and "label=io.x-k8s.kind.cluster=\(.Config.Labels["io.x-k8s.kind.cluster"] // "")"==$f
+          or ($f|startswith("network=")) and any(.NetworkSettings.Networks[]; "network=\(.NetworkID)"==$f))
+      | if $names==1 then .Name|ltrimstr("/") else .Id end' "$WORLD/containers" ;;
+  "inspect "*) parse "${@:2}"
+    printf '%s\n' "${ids[@]}" | jq -R . | jq -s --slurpfile c "$WORLD/containers" '[.[] as $i|$c[0][]|select(.Id==$i or .Name=="/"+$i)]' ;;
+  "exec "*) cat "$WORLD/ca.crt" ;;
+  "version "*) echo 0 ;;
+  "volume ls") cat "$WORLD/volumes" ;;
+  "rm "*) change; edit containers --arg i "${!#}" 'map(select(.Id!=$i))' ;;
+  *) echo "unexpected call: $cmd" >&2; exit 97 ;;
+esac

@@ -1,0 +1,29 @@
+# Rendered by bootstrap/up.sh. Worker entries are appended per profile.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: @@CLUSTER@@
+networking:
+  ipFamily: ipv4
+  apiServerAddress: 127.0.0.1
+  disableDefaultCNI: true
+  kubeProxyMode: iptables
+  podSubnet: @@POD_CIDR@@
+  serviceSubnet: @@SERVICE_CIDR@@
+kubeadmConfigPatches:
+  - |
+    kind: KubeletConfiguration
+    serverTLSBootstrap: true
+    containerLogMaxSize: 10Mi
+    containerLogMaxFiles: 3
+nodes:
+  - role: control-plane
+    image: @@NODE_IMAGE@@
+    extraPortMappings:
+      - containerPort: @@GATEWAY_NODEPORT@@
+        hostPort: @@HTTP_PORT@@
+        listenAddress: 127.0.0.1
+        protocol: TCP
+    # An empty directory whose path contains the random instance ID. Docker
+    # records it at creation, so that even a half-created node can be attributed.
+    extraMounts:
+      - {hostPath: "@@OWNER_DIR@@", containerPath: /kyrn-owner, readOnly: true}

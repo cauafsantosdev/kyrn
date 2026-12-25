@@ -1,0 +1,28 @@
+# The API is an ordinary consumer of the generic HTTP chart.
+image:
+  repository: kyrn.local/reference
+command: [/usr/local/bin/api]
+port: 8080
+replicas: 2
+topologySpread:
+  # One replica per schedulable worker. With a single worker the skew is zero,
+  # so lite remains schedulable.
+  whenUnsatisfiable: DoNotSchedule
+env:
+  KYRN_DB_HOST: postgres.kyrn-data.svc.cluster.local
+  KYRN_DB_USER: kyrn_api
+  KYRN_DB_PASSWORD_FILE: /run/secrets/database/password
+secretMounts:
+  - {secretName: api-database, mountPath: /run/secrets/database}
+route:
+  enabled: true
+  hostnames: [api.kyrn.localhost]
+  paths: [/v1, /version]
+network:
+  allowFrom:
+    - namespace: envoy-gateway-system
+      podLabels:
+        gateway.envoyproxy.io/owning-gateway-name: kyrn
+        gateway.envoyproxy.io/owning-gateway-namespace: kyrn-gateway
+  allowTo:
+    - {namespace: kyrn-data, podLabels: {app.kubernetes.io/name: postgres}, port: 5432}

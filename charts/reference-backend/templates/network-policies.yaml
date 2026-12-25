@@ -1,0 +1,45 @@
+# Named flows only. Everything else is covered by the default denial.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgres
+  namespace: {{ .Values.dataNamespace }}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: postgres}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ .Values.appNamespace }}}}
+          podSelector:
+            matchExpressions: [{key: app.kubernetes.io/name, operator: In, values: [api, worker]}]
+        - podSelector: {matchLabels: {app.kubernetes.io/name: migrate}}
+      ports: [{port: 5432, protocol: TCP}]
+  # No egress rule: with policyTypes Egress every outgoing flow is denied.
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: migrate
+  namespace: {{ .Values.dataNamespace }}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: migrate}}
+  policyTypes: [Ingress, Egress]
+  egress:
+    {{- include "backend.dns" . | nindent 4 }}
+    - to: [{podSelector: {matchLabels: {app.kubernetes.io/name: postgres}}}]
+      ports: [{port: 5432, protocol: TCP}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: worker
+  namespace: {{ .Values.appNamespace }}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: worker}}
+  policyTypes: [Ingress, Egress]
+  egress:
+    {{- include "backend.dns" . | nindent 4 }}
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ .Values.dataNamespace }}}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: postgres}}
+      ports: [{port: 5432, protocol: TCP}]

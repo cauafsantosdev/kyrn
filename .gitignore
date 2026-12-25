@@ -1,0 +1,13 @@
+# Downloaded tools, verified manifests and image archives
+/.cache/
+# Build and test output
+/dist/
+*.log
+*.tmp
+coverage.out
+# Local credentials and cluster access never belong in the source tree
+kubeconfig
+*.kubeconfig
+.env
+*.pem
+*.key

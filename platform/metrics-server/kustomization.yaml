@@ -1,0 +1,50 @@
+# TLS is verified in both directions that upstream leaves open by default:
+# metrics-server checks kubelet certificates against the cluster CA, and the
+# API aggregator checks metrics-server against a CA generated per instance.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - upstream.yaml
+images:
+  - name: registry.k8s.io/metrics-server/metrics-server
+    digest: "@@METRICS_SERVER_DIGEST@@"
+patches:
+  - target: {kind: Deployment, name: metrics-server}
+    patch: |
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --kubelet-certificate-authority=/etc/kubelet-ca/ca.crt
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --tls-cert-file=/etc/serving/tls.crt
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --tls-private-key-file=/etc/serving/tls.key
+      - op: add
+        path: /spec/template/metadata/annotations
+        value: {kyrn.local/serving-cert: "@@CERT_FINGERPRINT@@"}
+      - op: replace
+        path: /spec/template/spec/containers/0/readinessProbe/initialDelaySeconds
+        value: 5
+      - op: add
+        path: /spec/template/spec/securityContext
+        value: {fsGroup: 1000}
+      - op: add
+        path: /spec/template/spec/containers/0/volumeMounts/-
+        value: {name: kubelet-ca, mountPath: /etc/kubelet-ca, readOnly: true}
+      - op: add
+        path: /spec/template/spec/containers/0/volumeMounts/-
+        value: {name: serving, mountPath: /etc/serving, readOnly: true}
+      - op: add
+        path: /spec/template/spec/volumes/-
+        value: {name: kubelet-ca, configMap: {name: kube-root-ca.crt}}
+      - op: add
+        path: /spec/template/spec/volumes/-
+        value: {name: serving, secret: {secretName: metrics-server-tls, defaultMode: 288}}
+  - target: {kind: APIService, name: v1beta1.metrics.k8s.io}
+    patch: |
+      - op: remove
+        path: /spec/insecureSkipTLSVerify
+      - op: add
+        path: /spec/caBundle
+        value: "@@CA_BUNDLE@@"

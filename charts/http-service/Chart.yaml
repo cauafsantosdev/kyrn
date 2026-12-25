@@ -1,0 +1,6 @@
+apiVersion: v2
+name: http-service
+description: Restricted, reusable HTTP workload for the Kyrn platform
+type: application
+version: 0.2.0
+kubeVersion: ">=1.34.0-0"

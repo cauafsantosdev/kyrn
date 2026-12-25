@@ -1,0 +1,24 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - upstream.yaml
+images:
+  - name: quay.io/calico/calico
+    digest: "@@CALICO_DIGEST@@"
+  - name: quay.io/calico/node
+    digest: "@@CALICO_NODE_DIGEST@@"
+  - name: quay.io/calico/third-party-cni-plugins
+    digest: "@@CALICO_CNI_PLUGINS_DIGEST@@"
+patches:
+  - target: {kind: DaemonSet, name: calico-node}
+    patch: |
+      apiVersion: apps/v1
+      kind: DaemonSet
+      metadata: {name: calico-node, namespace: kube-system}
+      spec:
+        template:
+          spec:
+            containers:
+              - name: calico-node
+                env:
+                  - {name: CALICO_IPV4POOL_CIDR, value: "@@POD_CIDR@@"}

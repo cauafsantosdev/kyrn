@@ -1,0 +1,67 @@
+# One shared entry point. Port 80 is published through a fixed NodePort that
+# kind maps to 127.0.0.1 only. No administrative interface is exposed.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata:
+  name: kyrn
+  namespace: kyrn-gateway
+spec:
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyDeployment:
+        replicas: 1
+        container:
+          image: "@@IMAGE_ENVOY@@"
+          resources:
+            requests: {cpu: 50m, memory: 96Mi}
+            limits: {memory: 384Mi}
+      envoyService:
+        type: NodePort
+        externalTrafficPolicy: Cluster
+        patch:
+          type: StrategicMerge
+          value:
+            spec:
+              ports:
+                - {name: http-80, port: 80, protocol: TCP, nodePort: @@GATEWAY_NODEPORT@@}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata:
+  name: kyrn
+spec:
+  controllerName: gateway.envoyproxy.io/gatewayclass-controller
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: kyrn
+  namespace: kyrn-gateway
+spec:
+  gatewayClassName: kyrn
+  infrastructure:
+    parametersRef: {group: gateway.envoyproxy.io, kind: EnvoyProxy, name: kyrn}
+  listeners:
+    - name: http
+      protocol: HTTP
+      port: 80
+      allowedRoutes:
+        kinds: [{group: gateway.networking.k8s.io, kind: HTTPRoute}]
+        namespaces:
+          from: Selector
+          selector: {matchLabels: {kyrn.local/gateway-access: "true"}}
+---
+# Envoy normally ignores health and uses every endpoint once fewer than half are
+# healthy. Readiness must always decide, so with no ready Pod the gateway
+# answers 503 at once instead of queueing requests on Pods that cannot serve.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: respect-readiness
+  namespace: kyrn-gateway
+spec:
+  targetRefs:
+    - {group: gateway.networking.k8s.io, kind: Gateway, name: kyrn}
+  healthCheck:
+    panicThreshold: 0

@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Simulated kind for tests/safety.sh. $WORLD/kind selects the outcome:
+# ok, partial (fails after one node) or slow (waits until $WORLD/go exists).
+set -euo pipefail
+[[ $1 == create ]] || { echo v0.0.0; exit 0; }
+echo "kind $*" >> "$WORLD/mutations"
+mode=$(< "$WORLD/kind")
+while (($#)); do case $1 in --config) config=$2 ;; --kubeconfig) kubeconfig=$2 ;; esac; shift; done
+name=$(sed -n 's/^name: //p' "$config") owner=$(grep -m1 -o 'hostPath: "[^"]*"' "$config" | cut -d'"' -f2)
+nodes=("$name-control-plane" "$name-worker"); (($(grep -c 'role: worker' "$config") < 2)) || nodes+=("$name-worker2")
+[[ $(grep -c "$owner" "$config") == "${#nodes[@]}" ]] || { echo "a node has no ownership mount" >&2; exit 1; }
+[[ $mode != partial ]] || nodes=("${nodes[0]}")
+if [[ $mode == slow ]]; then touch "$WORLD/creating"; until [[ -e $WORLD/go ]]; do sleep 0.05; done; fi
+net=$(jq -r --arg n "$KIND_EXPERIMENTAL_DOCKER_NETWORK" '.[]|select(.Name==$n)|.Id' "$WORLD/networks")
+for n in "${nodes[@]}"; do
+  jq -n --arg id "$(openssl rand -hex 32)" --arg n "$n" --arg c "$name" --arg netn "$KIND_EXPERIMENTAL_DOCKER_NETWORK" --arg net "$net" --arg o "$owner" '
+    {Id:$id,Name:"/\($n)",Config:{Labels:{"io.x-k8s.kind.cluster":$c}},HostConfig:{NetworkMode:$netn},State:{Status:"running"},
+     NetworkSettings:{Networks:{($netn):{NetworkID:$net}},Ports:{"6443/tcp":[{HostIp:"127.0.0.1",HostPort:"40001"}]}},
+     Mounts:[{Type:"bind",Source:$o,Destination:"/kyrn-owner"},{Type:"volume",Name:"vol-\($n)"}]}'
+done | jq -s --slurpfile old "$WORLD/containers" '$old[0]+.' > "$WORLD/containers.new"
+mv "$WORLD/containers.new" "$WORLD/containers"
+[[ $mode != partial ]] || { echo "simulated failure" >&2; exit 1; }
+jq -n --arg n "kind-$name" --arg ca "$(base64 -w0 < "$WORLD/ca.crt")" --argjson port "$(cat "$WORLD/api-port")" '
+  {clusters:[{name:$n,cluster:{server:"https://127.0.0.1:\($port)","certificate-authority-data":$ca}}],
+   contexts:[{name:$n,context:{cluster:$n,user:$n}}],users:[{name:$n,user:{"client-certificate-data":"eA==","client-key-data":"eA=="}}]}' > "$kubeconfig"

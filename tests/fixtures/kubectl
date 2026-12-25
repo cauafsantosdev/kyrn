@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Simulated kubectl for tests/safety.sh, see fixtures/docker. Calls that would
+# reach an API server are listed in $WORLD/api.
+set -euo pipefail
+cmd="kubectl $*"
+file=''
+for a in "$@"; do [[ $a != --kubeconfig=* ]] || file=${a#*=}; done
+[[ $cmd != *" config view "* ]] || { cat "$file"; exit 0; }
+[[ $cmd != *" version --client "* ]] || { echo '{"clientVersion":{"gitVersion":"v0.0.0"}}'; exit 0; }
+echo "$cmd" >> "$WORLD/api"
+while IFS='|' read -r pattern status output; do
+  [[ -n $pattern && $cmd =~ $pattern ]] || continue
+  [[ -z $output ]] || printf '%b\n' "$output" >&2
+  exit "$status"
+done < "$WORLD/faults"
+case $cmd in
+  *"get namespace kube-system"*) cat "$WORLD/uid" ;;
+  *"get --raw /readyz"*) echo ok ;;
+  *"get configmap kyrn-instance -o name"* | *"get -n kube-system configmap kyrn-instance -o name"*)
+    [[ ! -s $WORLD/marker ]] || { echo configmap/kyrn-instance; exit 0; }
+    echo 'Error from server (NotFound): configmaps "kyrn-instance" not found' >&2; exit 1 ;;
+  *"get configmap kyrn-instance"*) cat "$WORLD/marker" ;;
+  *"create configmap kyrn-instance"*)
+    echo "$cmd" >> "$WORLD/mutations"
+    id=${cmd#*instance-id=} profile=${cmd#*profile=}; echo "${id%% *} ${profile%% *}" > "$WORLD/marker" ;;
+  *"get pvc -A -o json"*) cat "$WORLD/claims" ;;
+  *" diff "*) [[ ! -e $WORLD/diff.out ]] || cat "$WORLD/diff.out"; exit "$(cat "$WORLD/diff.rc" 2>/dev/null || echo 0)" ;;
+  *) echo "unexpected call: $cmd" >&2; exit 97 ;;
+esac

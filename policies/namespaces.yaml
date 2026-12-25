@@ -1,0 +1,36 @@
+# Namespace labels are a trust boundary: whoever can edit them can attach
+# routes or satisfy a NetworkPolicy peer.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kyrn-gateway
+  labels:
+    app.kubernetes.io/part-of: kyrn
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: envoy-gateway-system
+  labels:
+    app.kubernetes.io/part-of: kyrn
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kyrn-app
+  labels:
+    app.kubernetes.io/part-of: kyrn
+    kyrn.local/gateway-access: "true"
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kyrn-data
+  labels:
+    app.kubernetes.io/part-of: kyrn
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted

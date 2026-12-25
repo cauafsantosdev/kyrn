@@ -1,0 +1,61 @@
+# Values contract. values.schema.json rejects unknown keys, unsafe values and
+# defaults that were removed with null.
+image:
+  repository: ""        # required
+  # Exactly one immutable identity:
+  digest: ""            # sha256:<64 hex>, for registry images
+  sourceTag: ""         # src-<40 hex>, for images built and loaded locally
+command: []
+args: []
+port: 8080              # container port, never privileged
+servicePort: 80
+
+workload:
+  kind: Deployment      # Deployment, or Rollout when Argo Rollouts is installed
+  canarySteps: []       # Rollout only
+
+# Fixed replicas and autoscaling are mutually exclusive.
+replicas: null          # defaults to 2 without autoscaling
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 4
+  targetCPUUtilizationPercentage: 70
+
+probes:
+  startupPath: /startupz
+  livenessPath: /livez
+  readinessPath: /readyz
+  readinessPeriodSeconds: 3
+  readinessFailureThreshold: 2
+
+resources:
+  requests: {cpu: 50m, memory: 32Mi}
+  limits: {memory: 128Mi}
+
+env: {}                 # nonsecret settings only
+secretMounts: []        # existing Secrets: [{secretName, mountPath}]
+
+route:
+  enabled: false
+  gateway: {name: kyrn, namespace: kyrn-gateway}
+  # Both are required when the route is enabled. An HTTPRoute without them would
+  # match every host or every path.
+  hostnames: []
+  paths: []             # path prefixes
+
+# Traffic is denied unless a peer is listed. A peer has namespace, podLabels
+# and, for egress, port. DNS egress is always allowed.
+network:
+  allowFrom: []
+  allowTo: []
+
+metrics:                # rendered only if the ServiceMonitor CRD is installed
+  enabled: false
+  path: /metrics
+  interval: 30s
+
+topologySpread:
+  whenUnsatisfiable: ScheduleAnyway
+preStopSleepSeconds: 5
+terminationGracePeriodSeconds: 30

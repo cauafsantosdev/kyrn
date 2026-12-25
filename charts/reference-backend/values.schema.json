@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["image", "postgresImage", "appNamespace", "dataNamespace", "storage", "worker"],
+  "properties": {
+    "global": {"type": "object"},
+    "image": {"type": "string", "pattern": "^(kyrn\\.local/reference:src-[0-9a-f]{40}|[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9._-]+)+@sha256:[0-9a-f]{64})$"},
+    "postgresImage": {"type": "string", "pattern": "^[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9._-]+)+(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$"},
+    "appNamespace": {"type": "string", "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"},
+    "dataNamespace": {"type": "string", "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"},
+    "storage": {"type": "string", "pattern": "^[1-9][0-9]{0,5}(Mi|Gi)$"},
+    "worker": {"type": "object", "additionalProperties": false, "required": ["replicas", "lease", "faultProcessDelay"], "properties": {
+      "replicas": {"type": "integer", "minimum": 0, "maximum": 10},
+      "lease": {"type": "string", "pattern": "^([1-9][0-9]?|[12][0-9]{2}|300)s$"},
+      "faultProcessDelay": {"type": "string", "pattern": "^([0-9]|[1-9][0-9]|[12][0-9]{2}|300)s$"}}}
+  }
+}

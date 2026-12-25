@@ -1,0 +1,19 @@
+# Admission defaults for namespaces that exist before any workload.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: default
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+# Exception: the provisioner starts helper Pods that mount a hostPath to create
+# and delete volume directories, which the restricted and baseline levels forbid.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kyrn-storage
+  labels:
+    app.kubernetes.io/part-of: kyrn
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/warn: privileged

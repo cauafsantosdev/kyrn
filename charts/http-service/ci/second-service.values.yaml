@@ -1,0 +1,26 @@
+# An unrelated service, defined through values only. It uses no Kyrn code.
+image:
+  repository: registry.k8s.io/e2e-test-images/agnhost
+  digest: sha256:e499d0fd1c6a7b29c7c4421ae4a475fcfda60603e5343bad047d2c46b6caefab
+args: [netexec, --http-port=9090]
+port: 9090
+autoscaling:
+  enabled: true
+  minReplicas: 1
+  maxReplicas: 3
+probes:
+  startupPath: /healthz
+  livenessPath: /healthz
+  readinessPath: /healthz
+env:
+  GREETING: hello
+route:
+  enabled: true
+  hostnames: [second.kyrn.localhost]
+  paths: [/]
+metrics:
+  enabled: true
+network:
+  allowFrom:
+    - namespace: envoy-gateway-system
+      podLabels: {gateway.envoyproxy.io/owning-gateway-name: kyrn}

@@ -1,0 +1,15 @@
+# Envoy Gateway controller. CRDs come from the separate CRD chart so that only
+# the Standard channel is installed.
+global:
+  images:
+    envoyGateway:
+      image: "@@IMAGE_ENVOY_GATEWAY@@"
+config:
+  envoyGateway:
+    provider:
+      type: Kubernetes
+      kubernetes:
+        shutdownManager:
+          image: "@@IMAGE_ENVOY_GATEWAY@@"
+topologyInjector:
+  enabled: false
