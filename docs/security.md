@@ -21,7 +21,7 @@ Kyrn is a local development and learning platform for one trusted operator. It i
 - **Credentials**: four database passwords are generated once and never regenerated for an existing database.
 - **Private state**: it is parsed as data with a fixed list of keys. Links, foreign owners, other permissions and unexpected values stop every command.
 - **Exposure**: the API server and gateway bind to `127.0.0.1`. Docker before version 28 can still let hosts on the same network reach such ports. Probe endpoints are not routed.
-- **Supply**: tools, charts, manifests and images are pinned by checksum or digest.
+- **Supply**: tools, charts, manifests and images are pinned by checksum or digest. The published reference image is scanned, signed and verified against one exact identity, see [supply chain](supply-chain.md).
 
 ## Exceptions
 
@@ -38,5 +38,5 @@ Kyrn is a local development and learning platform for one trusted operator. It i
 - Traffic inside the cluster, including PostgreSQL, is not encrypted. Passwords use SCRAM.
 - Kubernetes Secrets are stored unencrypted in etcd inside the control-plane container. The generated passwords and the administrator kubeconfig are in `~/.local/state/kyrn`, readable only by your account.
 - Anyone who can edit namespaces or Pod labels can satisfy a network policy or attach a route. Those permissions are a trust boundary.
-- Image signatures are not verified and images are not scanned.
+- The cluster does not verify image signatures. It runs a locally built image. Third-party images are pinned but not scanned.
 - Members of the `docker` group control all of this, as they control the host.

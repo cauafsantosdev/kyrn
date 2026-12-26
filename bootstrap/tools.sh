@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Download pinned tools and manifests into the project cache and verify them.
+# Without an option: everything an instance needs. --dev adds the linters,
+# --supply only crane, cosign, trivy and actionlint, --publish only crane and cosign.
 # shellcheck source=scripts/lib.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/../scripts/lib.sh"
 require_cmd curl sha256sum tar flock
@@ -36,10 +38,25 @@ tool() {
   install_bin "$archive" "$member" "$name"
 }
 
+crane_tool() {
+  tool crane "$CRANE_VERSION" "https://github.com/google/go-containerregistry/releases/download/$CRANE_VERSION/go-containerregistry_Linux_x86_64.tar.gz" "$CRANE_SHA256" crane
+}
+if [[ ${1:-} == --supply || ${1:-} == --publish ]]; then
+  crane_tool & p1=$!
+  tool cosign "$COSIGN_VERSION" "https://github.com/sigstore/cosign/releases/download/$COSIGN_VERSION/cosign-linux-amd64" "$COSIGN_SHA256" - & p2=$!
+  pids=("$p1" "$p2")
+  if [[ $1 == --supply ]]; then
+    tool trivy "$TRIVY_VERSION" "https://github.com/aquasecurity/trivy/releases/download/$TRIVY_VERSION/trivy_${TRIVY_VERSION#v}_Linux-64bit.tar.gz" "$TRIVY_SHA256" trivy & pids+=($!)
+    tool actionlint "$ACTIONLINT_VERSION" "https://github.com/rhysd/actionlint/releases/download/$ACTIONLINT_VERSION/actionlint_${ACTIONLINT_VERSION#v}_linux_amd64.tar.gz" "$ACTIONLINT_SHA256" actionlint & pids+=($!)
+  fi
+  wait_all "${pids[@]}" || die "tool acquisition failed"
+  exit 0
+fi
+
 tool kind "$KIND_VERSION" "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-linux-amd64" "$KIND_SHA256" - & p1=$!
 tool kubectl "$KUBECTL_VERSION" "https://dl.k8s.io/release/$KUBECTL_VERSION/bin/linux/amd64/kubectl" "$KUBECTL_SHA256" - & p2=$!
 tool helm "$HELM_VERSION" "https://get.helm.sh/helm-$HELM_VERSION-linux-amd64.tar.gz" "$HELM_SHA256" linux-amd64/helm & p3=$!
-tool crane "$CRANE_VERSION" "https://github.com/google/go-containerregistry/releases/download/$CRANE_VERSION/go-containerregistry_Linux_x86_64.tar.gz" "$CRANE_SHA256" crane & p4=$!
+crane_tool & p4=$!
 fetch "$CALICO_MANIFEST_URL" "$CALICO_MANIFEST_SHA256" "$KYRN_CACHE/manifests/calico-$CALICO_VERSION.yaml" & p5=$!
 fetch "$METRICS_SERVER_MANIFEST_URL" "$METRICS_SERVER_MANIFEST_SHA256" "$KYRN_CACHE/manifests/metrics-server-$METRICS_SERVER_VERSION.yaml" & p6=$!
 wait_all $p1 $p2 $p3 $p4 $p5 $p6 || die "tool acquisition failed"

@@ -2,12 +2,14 @@
 
 A local Kubernetes platform that can be built, checked, broken, repaired and removed with a few commands. It runs entirely on one Linux machine. Its commands change and remove only what Kyrn created, but creating an instance puts load on the disk that [other clusters can notice](results/README.md#effect-on-other-clusters).
 
-This repository is under development. There is no tagged release and no published image yet. It currently contains:
+This repository is under development. There is no tagged release yet. It currently contains:
 
 - **Foundation**: a [kind](https://kind.sigs.k8s.io) cluster with Calico, local persistent storage and a Metrics API with verified certificates.
 - **Workload**: Envoy Gateway, a Go API and worker, PostgreSQL, and default-deny network isolation. A reusable Helm chart describes further HTTP services through values alone. A second service has been rendered and validated against the API server, but not run.
 
-Continuous integration, image publishing and signing, GitOps, dashboards, progressive delivery and backups are not implemented.
+- **Supply chain**: every pull request is tested and scanned with read-only rights. A push to `main` publishes the scanned image to GHCR by digest, signed without a stored key and with an SBOM. See [supply chain](docs/supply-chain.md).
+
+The local cluster still builds its own image and does not check signatures. GitOps, dashboards, progressive delivery and backups are not implemented.
 
 ## Requirements
 
@@ -18,7 +20,7 @@ Continuous integration, image publishing and signing, GitOps, dashboards, progre
 | Free memory | 8 GiB for `lite`, 12 GiB for `full` |
 | Docker | Version 28 or later is recommended, because older versions can expose ports published on `127.0.0.1` to hosts on the same network. The daemon must run on this machine and be reached through a local socket. |
 | Free disk | 25 GiB on the filesystems of Docker and of this directory |
-| For `make test` | Go 1.27+ with cgo and a C compiler (race detector), `pgrep` and `setsid` |
+| For the tests | Go 1.27+ with cgo and a C compiler (race detector), `pgrep` and `setsid` |
 
 `kubectl`, `kind`, `helm` and the other tools are downloaded into `.cache/` at pinned versions and verified by checksum. Nothing is installed system-wide.
 
@@ -63,7 +65,8 @@ make down CONFIRM=dev         # CONFIRM is required because the database holds d
 | `make repeat` | Repeats the setup and proves that nothing changed. Injects and removes drift, so use it on disposable instances. |
 | `make recover-credentials` | Restores lost local database passwords from the cluster. See [operations](docs/operations.md#lost-database-credentials). |
 | `make diff` | Shows drift between the cluster and the desired state. `scripts/diff.sh` exits with 0 for no drift, 1 for drift and 2 if the comparison failed. |
-| `make test` | Lint, schema, chart, safety and application tests without a cluster. |
+| `make test` | Lint, schema, chart, workflow, supply-chain, safety and application tests without a cluster. |
+| `make test-image` | Builds and scans the reference image and proves that a vulnerable one is refused. |
 | `make status`, `make down` | Show or remove one instance. |
 
 Settings: `INSTANCE` (default `dev`), `PROFILE` (`full`: two workers, default; `lite`: one worker), `HTTP_PORT` (default `18080`), `POD_CIDR`, `SERVICE_CIDR`. Profile, port and ranges are fixed at creation. Instances with different names and ports can run side by side, but creating one can briefly disturb the others through the shared disk ([measurements](results/README.md#effect-on-other-clusters)).
@@ -81,6 +84,7 @@ Settings: `INSTANCE` (default `dev`), `PROFILE` (`full`: two workers, default; `
 - [Operations and troubleshooting](docs/operations.md)
 - [Deploying another HTTP service](docs/http-service.md)
 - [Security model and limits](docs/security.md)
+- [Supply chain: checks, publishing and verification](docs/supply-chain.md)
 - [Measured results](results/README.md)
 
 Versions, checksums and digests live in one file: [versions.env](versions.env).

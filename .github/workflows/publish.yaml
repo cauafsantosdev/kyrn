@@ -1,0 +1,105 @@
+# Builds, scans, publishes and signs the reference image. The only workflow with
+# write access. Its name and the branch are part of the approved identity in
+# policies/supply-chain/identity.env.
+name: publish
+on:
+  push:
+    branches: [main]
+permissions: {}
+concurrency:
+  group: publish
+  cancel-in-progress: false
+jobs:
+  checks:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/checks.yaml
+  build:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      digest: ${{ steps.candidate.outputs.digest }}
+      tag: ${{ steps.candidate.outputs.tag }}
+      image: ${{ steps.candidate.outputs.image }}
+      sbom: ${{ steps.candidate.outputs.sbom }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build once and scan
+        id: candidate
+        run: |
+          scripts/build-candidate.sh dist
+          scripts/scan-image.sh dist
+          {
+            echo "digest=$(< dist/digest)"
+            echo "tag=$(< dist/tag)"
+            echo "image=$(sha256sum < dist/image.tar | cut -d' ' -f1)"
+            echo "sbom=$(sha256sum < dist/sbom.spdx.json | cut -d' ' -f1)"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: candidate
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+  publish:
+    needs: [checks, build]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    outputs:
+      digest: ${{ steps.publish.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: candidate
+          path: dist
+      - name: Publish, sign and attest the scanned digest
+        id: publish
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+          EXPECTED_DIGEST: ${{ needs.build.outputs.digest }}
+          SOURCE_TAG: ${{ needs.build.outputs.tag }}
+          IMAGE_SHA256: ${{ needs.build.outputs.image }}
+          SBOM_SHA256: ${{ needs.build.outputs.sbom }}
+        run: |
+          bootstrap/tools.sh --publish
+          .cache/bin/crane auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$REGISTRY_TOKEN"
+          unset REGISTRY_TOKEN
+          scripts/publish-image.sh dist
+  verify:
+    needs: publish
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify the published digest and refuse every other identity
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+          PUBLISHED_DIGEST: ${{ needs.publish.outputs.digest }}
+        run: |
+          bootstrap/tools.sh --publish
+          .cache/bin/crane auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$REGISTRY_TOKEN"
+          unset REGISTRY_TOKEN
+          tests/run.sh signature
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: evidence-signature
+          path: ~/.local/state/kyrn/evidence/
+          retention-days: 90
