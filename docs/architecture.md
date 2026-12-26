@@ -30,7 +30,7 @@
 
 **Readiness decides routing.** Envoy by default uses unready backends once fewer than half are ready. The gateway disables this (`panicThreshold: 0`): with no ready Pod it answers 503 immediately.
 
-**Images by digest.** Third-party images are pulled once, verified, cached as archives and imported into the nodes. The reference image is built locally. Its tag is a hash of every build input, and its config digest is compared on each worker after loading. No registry signature is checked.
+**Images by digest.** Third-party images are pulled once, verified, cached as archives and imported into the nodes. The reference image is built locally. Its tag is a hash of every build input, and its config digest is compared on each worker after loading. The cluster checks no registry signature. The separately published image is described in [supply chain](supply-chain.md).
 
 **Helm renders, server-side apply installs.** There are no Helm releases in the cluster. Re-applying is idempotent, and `make diff` compares the same rendered objects.
 

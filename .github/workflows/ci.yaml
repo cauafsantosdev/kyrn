@@ -1,0 +1,29 @@
+# Validates pull requests. It can read the repository and nothing else: no
+# package access, no identity token. Never use pull_request_target here.
+name: ci
+on:
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  checks:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/checks.yaml
+  permissions:
+    name: permissions
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prove that this run can neither publish nor sign
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: tests/run.sh pr-permissions

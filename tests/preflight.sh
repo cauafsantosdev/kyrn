@@ -40,6 +40,7 @@ fixture() (
   trap '' HUP INT TERM
   exec setsid -w docker "$@"
 )
+"$KYRN_ROOT/bootstrap/tools.sh"
 "$KYRN_ROOT/tests/snapshot.sh" save "$WORK/before"
 
 doctor=("$KYRN_ROOT/bootstrap/preflight.sh") up=("$KYRN_ROOT/bootstrap/up.sh") down=("$KYRN_ROOT/bootstrap/down.sh")

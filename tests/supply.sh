@@ -1,0 +1,161 @@
+#!/usr/bin/env bash
+# C5, C7, C8, C9: identity, exceptions, verification and the order of publishing.
+# Publishing runs against a registry on loopback and a simulated cosign. Real
+# signatures are checked on public third-party images; nothing is signed here.
+# shellcheck source=tests/lib.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
+# shellcheck source=scripts/supply.sh
+source "$KYRN_ROOT/scripts/supply.sh"
+"$KYRN_ROOT/bootstrap/tools.sh" --dev
+"$KYRN_ROOT/bootstrap/tools.sh" --supply
+W=$(mktemp -d) REGISTRY=''
+trap 'rc=$?; [[ -z $REGISTRY ]] || kill "$REGISTRY" 2>/dev/null || true; rm -rf -- "$W"; exit "$rc"' EXIT
+POLICY=$KYRN_ROOT/policies/supply-chain REAL_BIN=$KYRN_BIN
+status() {  # <status> <expected message> <command...>: exact status and reason
+  local want=$1 text=$2 rc=0 out; shift 2
+  out=$("$@" 2>&1) || rc=$?
+  [[ $rc == "$want" ]] || { echo "status $rc instead of $want: $out"; return 1; }
+  grep -F -m1 -- "$text" <<<"$out" || { echo "wrong reason: $out"; return 1; }
+}
+
+# --- approved identity ------------------------------------------------------------
+ID=$POLICY/identity.env
+identity() { (load_identity "$1" && echo "$CERTIFICATE_IDENTITY for $ID_IMAGE"); }
+check C8 "the identity file is valid" identity "$ID"
+variant() { sed -E "$1" "$ID" > "$W/id"; cmp -s "$ID" "$W/id" && { echo "nothing changed"; return 1; }; status 1 "$2" identity "$W/id"; }
+check C8 "rejects a missing key" variant '/^REF=/d' "REF is missing"
+check C8 "rejects a repeated key" variant 's/^REF=.*/&\n&/' "REF appears twice"
+check C8 "rejects an unknown key" variant 's#^REF=.*#&\nSKIP=1#' "unexpected line"
+check C8 "rejects a pattern as repository" variant 's#^(REPOSITORY=).*#\1.*/kyrn#' "invalid REPOSITORY"
+check C8 "rejects a pattern as ref" variant 's#^(REF=).*#\1refs/heads/*#' "invalid REF"
+check C8 "rejects an issuer without TLS" variant 's#^ISSUER=https#ISSUER=http#' "invalid ISSUER"
+check C8 "rejects an image with a tag" variant 's#^IMAGE=.*#&:latest#' "invalid IMAGE"
+not_code() { sed "s#^REF=.*#REF=refs/heads/\$(touch $W/ran)#" "$ID" > "$W/id"; status 1 "invalid REF" identity "$W/id" && [[ ! -e $W/ran ]]; }
+check C8 "the file is data, not code" not_code
+
+# --- verification against real registries --------------------------------------------
+ref() { echo "$(image_repo "$1")@$(image_digest "$1")"; }
+SIGNED=$(ref "$IMAGE_RUNTIME") UNSIGNED=$(ref "$IMAGE_BUSYBOX")
+as() {  # <issuer> <certificate identity> <image>
+  # shellcheck disable=SC2034  # read by trusted
+  ID_ISSUER=$1 CERTIFICATE_IDENTITY=$2
+  trusted verify "$3" >/dev/null && echo "trusted as $2"
+}
+load_identity "$ID"; KYRN_ID=$CERTIFICATE_IDENTITY KYRN_ISSUER=$ID_ISSUER
+GOOGLE=https://accounts.google.com DISTROLESS=keyless@distroless.iam.gserviceaccount.com
+check C8 "control: a foreign image verifies as its own publisher" as "$GOOGLE" "$DISTROLESS" "$SIGNED"
+check C8 "the same valid signature is refused as Kyrn" status 3 "not the approved identity" as "$KYRN_ISSUER" "$KYRN_ID" "$SIGNED"
+check C8 "the right identity from another issuer is refused" status 3 "not the approved identity" as "$KYRN_ISSUER" "$DISTROLESS" "$SIGNED"
+check C8 "an unsigned image is refused as unsigned" status 3 "no signature" as "$KYRN_ISSUER" "$KYRN_ID" "$UNSIGNED"
+check C8 "an unreachable registry is an error, not a refusal" status 1 "ERROR" as "$KYRN_ISSUER" "$KYRN_ID" "127.0.0.1:1/x@$(image_digest "$IMAGE_BUSYBOX")"
+VERIFY=$KYRN_ROOT/scripts/verify-image.sh
+check C7 "a tag is refused" status 3 "needs a digest" "$VERIFY" "$ID_IMAGE:latest"
+check C8 "another repository is refused" status 3 "not the approved repository" "$VERIFY" "$UNSIGNED"
+
+# --- exceptions ---------------------------------------------------------------------
+# exceptions_ok <file>: the rules stated at the top of the file.
+exceptions_ok() {
+  local c; c=$(mktemp -d "$W/x.XXXX"); mkdir "$c/templates"; cp "$1" "$c/in.yaml"
+  printf 'apiVersion: v2\nname: x\nversion: 0.0.0\n' > "$c/Chart.yaml"
+  printf 'kind: ConfigMap\napiVersion: v1\nmetadata: {name: x}\ndata:\n  json: {{ .Files.Get "in.yaml" | fromYaml | toJson | quote }}\n' > "$c/templates/x.yaml"
+  helm_template x "$c" | sed -n 's/^  json: //p' | jq -er --arg now "$(date -u +%F)" --arg end "$(date -u -d '+90 days' +%F)" 'fromjson
+    | if .Error or keys!=["vulnerabilities"] or (.vulnerabilities|type)!="array" then error("only a list of vulnerabilities is accepted") else . end
+    | .vulnerabilities[] |= (if (keys-["expired_at","id","purls","statement"])!=[] then error("unknown key in \(.id)")
+      elif (.id//""|test("^(CVE-[0-9]{4}-[0-9]{4,}|GHSA(-[0-9a-z]{4}){3})$")|not) then error("invalid id")
+      elif (.purls//[]|length)==0 or any(.purls[];test("^pkg:[a-z]+/.+@.+")|not) then error("\(.id): exact packages are missing")
+      elif (.statement//""|length)<20 then error("\(.id): no reason")
+      elif (.expired_at//""|tostring|test("^[0-9]{4}-[0-9]{2}-[0-9]{2}")|not) then error("\(.id): no expiry")
+      elif (.expired_at|tostring|.[0:10])<$now then error("\(.id): expired")
+      elif (.expired_at|tostring|.[0:10])>$end then error("\(.id): more than 90 days") else . end)
+    | "\(.vulnerabilities|length) accepted"'
+}
+check C5 "the exceptions of this repository are valid" exceptions_ok "$POLICY/exceptions.yaml"
+entry() {  # <id> <purls> <statement> <expiry>
+  printf 'vulnerabilities:\n  - id: %s\n    purls: %s\n    statement: "%s"\n    expired_at: %s\n' "$@" > "$W/e.yaml"
+}
+WHY="the affected function is not called" SOON=$(date -u -d '+30 days' +%F) PURL='["pkg:golang/golang.org/x/text@v0.3.0"]'
+rejected() { status 5 "$1" exceptions_ok "$W/e.yaml"; }
+entry CVE-2022-32149 "$PURL" "$WHY" "$SOON"; check C5 "control: a complete exception is accepted" exceptions_ok "$W/e.yaml"
+entry CVE-2022-32149 "$PURL" "$WHY" "$(date -u -d yesterday +%F)"; check C5 "rejects an expired exception" rejected "expired"
+entry CVE-2022-32149 "$PURL" "$WHY" "$(date -u -d '+91 days' +%F)"; check C5 "rejects an exception of more than 90 days" rejected "more than 90 days"
+entry CVE-2022-32149 "$PURL" "later" "$SOON"; check C5 "rejects an exception without a reason" rejected "no reason"
+entry CVE-2022-32149 "[]" "$WHY" "$SOON"; check C5 "rejects an exception for every package" rejected "exact packages are missing"
+entry "CVE-*" "$PURL" "$WHY" "$SOON"; check C5 "rejects a pattern as identifier" rejected "invalid id"
+
+# --- where publishing may run -----------------------------------------------------------
+in_run() {  # <repository> <workflow ref> <event>
+  env GITHUB_ACTIONS=true GITHUB_REPOSITORY="$1" GITHUB_WORKFLOW_REF="$2" GITHUB_EVENT_NAME="$3" "$KYRN_ROOT/scripts/publish-image.sh" "$W/none"
+}
+R=$ID_REPOSITORY F=$ID_REPOSITORY/$ID_WORKFLOW
+check C2 "does not publish outside a workflow" status 1 "published only by the workflow" env -u GITHUB_ACTIONS "$KYRN_ROOT/scripts/publish-image.sh" "$W/none"
+check C9 "a fork with the original identity stops before the registry" status 1 "A fork must set its own identity" in_run "someone/kyrn" "someone/kyrn/$ID_WORKFLOW@$ID_REF" push
+check C2 "does not publish from another branch" status 1 "is not a push to" in_run "$R" "$F@refs/heads/feature" push
+check C2 "does not publish from another workflow" status 1 "is not a push to" in_run "$R" "$R/.github/workflows/ci.yaml@$ID_REF" push
+check C2 "does not publish for a pull request" status 1 "is not a push to" in_run "$R" "$F@$ID_REF" pull_request
+check C2 "control: the approved run passes this gate" status 1 "EXPECTED_DIGEST" in_run "$R" "$F@$ID_REF" push
+fork() {
+  sed -E 's#^(REPOSITORY=).*#\1Someone/kyrn#; s#^(IMAGE=).*#\1ghcr.io/someone/kyrn-reference#' "$ID" > "$W/fork.env"
+  identity "$W/fork.env" >/dev/null && status 3 "not the approved repository" "$VERIFY" "$ID_IMAGE@$(image_digest "$IMAGE_BUSYBOX")" "$W/fork.env"
+}
+check C9 "a fork can name itself, and then refuses the images of the original" fork
+
+# --- order and recovery of publishing ------------------------------------------------------
+PORT=$((20000 + RANDOM % 9000)); "$REAL_BIN/crane" registry serve --address "127.0.0.1:$PORT" > "$W/registry.log" 2>&1 & REGISTRY=$!
+eventually 10 curl -fsS "http://127.0.0.1:$PORT/v2/" >/dev/null
+mkdir -p "$W/bin" "$W/signed" "$W/attested" "$W/dist"; ln -s "$REAL_BIN/crane" "$W/bin/crane"; KYRN_BIN=$W/bin
+# The simulation keeps signatures in files, answers with the statuses of cosign and
+# fails at the step named in $W/fail. It records whether the tag existed when signing.
+cat > "$W/bin/cosign" <<'FAKE'
+#!/usr/bin/env bash
+W=$(dirname "$(dirname "$0")"); what=$1; shift
+for a in "$@"; do case $a in *@sha256:*) d=${a##*:} ;; esac; done
+echo "$what $d" >> "$W/calls"
+[[ $(cat "$W/fail" 2>/dev/null) != "$what" ]] || { echo "Error: simulated" >&2; exit 1; }
+case $what in
+  sign) : > "$W/signed/$d" ;;
+  attest) : > "$W/attested/$d" ;;
+  verify) [[ -e $W/signed/$d ]] || { echo "Error: no signatures found" >&2; exit 10; } ;;
+  verify-attestation) [[ -e $W/attested/$d ]] || { echo "Error: no matching attestations" >&2; exit 10; }
+    printf '{"payload":"%s"}\n' "$(printf '{"predicateType":"https://spdx.dev/Document","subject":[{"digest":{"sha256":"%s"}}]}' "$d" | base64 -w0)" ;;
+esac
+FAKE
+chmod +x "$W/bin/cosign"
+sed -E "s#^(IMAGE=).*#\1127.0.0.1:$PORT/kyrn-reference#" "$ID" > "$W/local.env"; load_identity "$W/local.env"
+candidate() {  # <content>: another small image and its expected values
+  printf '%s' "$1" > "$W/file"; tar -C "$W" -cf "$W/layer.tar" file; rm -f "$W/dist/image.tar"
+  "$REAL_BIN/crane" append --oci-empty-base -f "$W/layer.tar" -t example.test/x:1 -o "$W/dist/image.tar" >/dev/null 2>&1
+  echo '{}' > "$W/dist/sbom.spdx.json"
+  DIGEST=$("$REAL_BIN/crane" digest --tarball "$W/dist/image.tar") SUM=$(sha256sum < "$W/dist/image.tar" | cut -d' ' -f1) SBOM=$(sha256sum < "$W/dist/sbom.spdx.json" | cut -d' ' -f1)
+}
+T=src-$(printf 'a%.0s' {1..40}); tagged() { tag_digest "$ID_IMAGE:$T"; }
+publish() { : > "$W/calls"; publish_image "$W/dist" "$DIGEST" "$SUM" "$SBOM" "$T"; echo "$OUTCOME $PUBLISHED"; }
+steps() { cut -d' ' -f1 "$W/calls" | paste -sd' '; }
+fails_at() {  # <step> <message>: publishing stops and leaves no trusted name
+  echo "$1" > "$W/fail"; local rc=0; status 1 "$2" publish || rc=1; rm -f "$W/fail"
+  ((rc == 0)) && equals "$(tagged)" "${3:-}"
+}
+candidate one; FIRST=$DIGEST
+wrong() { local SUM=$SUM SBOM=$SBOM DIGEST=$DIGEST; printf -v "$1" '%s' "$2"; status 1 "$3" publish && equals "$(steps)" ""; }
+check C7 "a changed archive is refused before the registry" wrong SUM "$(printf 'b%.0s' {1..64})" "image.tar is not the file"
+check C6 "a changed SBOM is refused before the registry" wrong SBOM "$(printf 'b%.0s' {1..64})" "sbom.spdx.json is not the file"
+check C7 "another digest is refused before the registry" wrong DIGEST "sha256:$(printf 'b%.0s' {1..64})" "does not have the expected digest"
+one_byte() { cp "$W/dist/image.tar" "$W/keep"; printf x | dd of="$W/dist/image.tar" bs=1 seek=600 conv=notrunc status=none; local rc=0; status 1 "image.tar is not the file" publish || rc=1; mv "$W/keep" "$W/dist/image.tar"; return "$rc"; }
+check C7 "one changed byte in the archive is refused" one_byte
+check C7 "a failure while signing leaves no tag" fails_at sign "signing failed"
+check C7 "a failure while attesting leaves no tag" fails_at attest "the attestation failed"
+check C7 "a failure while verifying leaves no tag" fails_at verify "does not verify"
+published() { equals "$(publish 2>/dev/null)" "published $FIRST" && equals "$(steps)" "sign attest verify verify-attestation" && equals "$(tagged)" "$FIRST"; }
+check C7 "a repeated run completes, and tags last" published
+again() { equals "$(publish 2>/dev/null)" "already-published $FIRST" && equals "$(steps)" "verify verify-attestation"; }
+check C7 "published sources are not signed again" again
+candidate two; SECOND=$DIGEST
+other_build() { equals "$(publish 2>/dev/null)" "already-published $FIRST" && equals "$(tagged)" "$FIRST"; }
+check C7 "another build of published sources is not signed" other_build
+rm "$W/attested/${FIRST#*:}"
+check C7 "a signature without SBOM does not count; a failed repair keeps the tag" fails_at sign "signing failed" "$FIRST"
+foreign() {
+  equals "$(publish 2>/dev/null)" "published $SECOND" && equals "$(tagged)" "$SECOND" && ! grep -E "^(sign|attest) ${FIRST#*:}" "$W/calls" && echo "only the digest of this run was signed"
+}
+check C7 "an untrusted tag is replaced, never signed" foreign
+outage() { kill "$REGISTRY"; wait "$REGISTRY" 2>/dev/null || true; status 1 "cannot tell whether" publish && equals "$(steps)" ""; }
+check C7 "an unreachable registry is not an unpublished image" outage

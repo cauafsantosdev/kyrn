@@ -1,0 +1,7 @@
+# Accepted vulnerabilities, in the ignore format of Trivy. Every entry needs:
+#   id          one CVE or GHSA identifier
+#   purls       the exact packages it applies to
+#   statement   why the risk is accepted, at least 20 characters
+#   expired_at  a date at most 90 days ahead
+# tests/supply.sh rejects an entry that is incomplete, too long or expired.
+vulnerabilities: []

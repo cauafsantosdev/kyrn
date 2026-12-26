@@ -38,7 +38,11 @@ repeat: ## Repeat the setup of a disposable instance and prove that nothing chan
 
 .PHONY: test
 test: ## Run static, safety and application tests (no cluster needed)
-	@tests/run.sh static charts controls safety deploy-order app
+	@tests/run.sh static workflows charts controls safety deploy-order supply app
+
+.PHONY: test-image
+test-image: ## Build and scan the image, and prove that a vulnerable one is refused
+	@tests/run.sh image
 
 .PHONY: status
 status: ## Show the instance and how to reach it
