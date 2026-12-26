@@ -1,4 +1,6 @@
-# Rancher Local Path Provisioner v0.0.39, adapted from the upstream manifest:
+# Rancher Local Path Provisioner v0.0.39, adapted from the upstream manifest
+# https://github.com/rancher/local-path-provisioner/blob/v0.0.39/deploy/local-path-storage.yaml
+# (Copyright Rancher Labs, Apache License 2.0). Changes:
 # pinned images, "local" PV sources, one deliberate default class and a
 # hardened controller. Requested capacity is advisory, not an enforced quota.
 apiVersion: v1

@@ -157,7 +157,7 @@ curl -fsS -m 2 http://api.kyrn.localhost:18080/version   # through the gateway
 
 ## Instances from earlier revisions
 
-The commands that change or remove an instance have been tested only on instances that the same revision created. They have not been run on one that an earlier revision created. Run the read-only `make status INSTANCE=…` first. If it reports a problem with the state or identity, do not continue with `make up`, `make deploy` or `make down`.
+The commands that change or remove an instance have been tested only on instances that the same revision created. The only exception is one `make down` of a healthy instance from an earlier revision, on 2026-12-26, which removed exactly its own resources. Run the read-only `make status INSTANCE=…` first. If it reports a problem with the state or identity, do not continue with `make up`, `make deploy` or `make down`.
 
 ## Cleaning up
 

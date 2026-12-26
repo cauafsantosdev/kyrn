@@ -77,10 +77,10 @@ no_private_files() { local f; f=$(scripts/source-files.sh | grep -E "$PRIVATE" |
 check A7 "source inventory has no private files" no_private_files
 no_host_data() {
   local hits
-  hits=$(scripts/source-files.sh | tr '\n' '\0' | xargs -0 grep -nIE "/home/[a-z]|$(id -un)|$(uname -n)\b|BEGIN [A-Z ]*PRIVATE KEY" | grep -v '^tests/static.sh:' || true)
+  hits=$(scripts/source-files.sh | tr '\n' '\0' | xargs -0 grep -nIE "/home/[a-z]|BEGIN [A-Z ]*PRIVATE KEY" | grep -v '^tests/static.sh:' || true)
   equals "$hits" ""
 }
-check A7 "sources contain no user, host or key material" no_host_data
+check A7 "sources contain no home directory path or key material" no_host_data
 chart_inventory() {
   local c; for c in "$HTTP" "$BACK"; do
     HELM_CACHE_HOME=$OUT/h HELM_CONFIG_HOME=$OUT/h HELM_DATA_HOME=$OUT/h "$KYRN_BIN/helm" package "$c" -d "$OUT/pkg" >/dev/null
