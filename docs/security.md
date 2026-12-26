@@ -4,7 +4,7 @@ Kyrn is a local development and learning platform for one trusted operator. It i
 
 ## Enforced and tested
 
-- **Network**: `kyrn-app` and `kyrn-data` deny all traffic by default in both directions. Allowed flows are DNS, gateway to API, API and worker to PostgreSQL, and migration to PostgreSQL. Tests open connections from the real network namespace of each Pod and distinguish a dropped packet from a refused one. For the short-lived migration a substitute Pod with the same labels is tested.
+- **Network**: `kyrn-app` and `kyrn-data` deny all traffic by default in both directions. Allowed flows are DNS, gateway to API, API and worker to PostgreSQL, and migration to PostgreSQL. Tests open connections from the real network namespace of each Pod and distinguish a dropped packet from a refused one. For the short-lived migration a substitute Pod with the label that the policies select is tested.
 - **Pods**: application, database and gateway namespaces enforce the `restricted` Pod Security level.
 - **Processes and Kubernetes identity**, read from the running processes:
 
@@ -20,7 +20,7 @@ Kyrn is a local development and learning platform for one trusted operator. It i
 - **Job authority**: a worker can write only with the current token and before its lease expires, by the clock of the database.
 - **Credentials**: four database passwords are generated once and never regenerated for an existing database.
 - **Private state**: it is parsed as data with a fixed list of keys. Links, foreign owners, other permissions and unexpected values stop every command.
-- **Exposure**: the API server and gateway bind to `127.0.0.1`. Probe endpoints are not routed.
+- **Exposure**: the API server and gateway bind to `127.0.0.1`. Docker before version 28 can still let hosts on the same network reach such ports. Probe endpoints are not routed.
 - **Supply**: tools, charts, manifests and images are pinned by checksum or digest.
 
 ## Exceptions

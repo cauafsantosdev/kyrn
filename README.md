@@ -70,7 +70,7 @@ Settings: `INSTANCE` (default `dev`), `PROFILE` (`full`: two workers, default; `
 
 ## Safety
 
-- Your kubeconfig and current context are never used or changed. Some tests and experiments compute a checksum of `~/.kube/config` to prove that. Each instance has its own kubeconfig and kubectl cache in `~/.local/state/kyrn`, readable only by your account.
+- Your kubeconfig and current context are never used or changed. Some tests and experiments compute a checksum of `~/.kube/config` to check that it did not change. Each instance has its own kubeconfig and kubectl cache in `~/.local/state/kyrn`, readable only by your account.
 - Every change first proves ownership, while holding a lock on the instance: a random instance ID in private state must match the Docker network, the recorded node containers, the API endpoint with its certificate authority, and a marker inside the cluster. A matching name is not enough. Kyrn refuses to adopt or remove anything else.
 - The API server and the gateway are published on `127.0.0.1` only. The job API has no authentication, see the Docker version above.
 - Removal lists the claims that would be destroyed and requires `CONFIRM=<instance>`.

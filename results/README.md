@@ -23,7 +23,7 @@ Measured on 2026-12-24 with real containers. `tests/app.sh` and `tests/preflight
 
 The rows aim at different moments, so their rates cannot be compared. Three causes were corrected, all of them in these two test scripts: Docker completes a creation after its client was killed, `SIGHUP` was not handled, and a repeated Ctrl-C could end the Docker commands of the cleanup itself. In that revision all 214 interruptions ended with status 130, 143 or 129 and left no container, network, volume, process or private directory.
 
-The complete fingerprints are `af0e0316b2e4679ed4b8eca397a9d360f0d07e63633dbed24a19a75af1be154b` and `2fbc71e5af0c9dfd879260c64b04479952cb8041c1874cb9fbbb9a9fb8e4779f`. For the latter, `tests/run.sh static app preflight` was repeated: 130 pass. The other results on this page were not repeated, because nothing that is deployed and no other test uses these two scripts. `SIGKILL` cannot be handled; see [what remains](../docs/operations.md#interrupted-application-tests). The first public revision has the same functional files as `2fbc71e5…`. The `LICENSE` added after it counts as a functional file and changes the fingerprint, but no behaviour.
+The complete fingerprints are `af0e0316b2e4679ed4b8eca397a9d360f0d07e63633dbed24a19a75af1be154b` and `2fbc71e5af0c9dfd879260c64b04479952cb8041c1874cb9fbbb9a9fb8e4779f`. For the latter, `tests/run.sh static app preflight` was repeated: 130 pass. The other results on this page were not repeated, because nothing that is deployed and no other test uses these two scripts. `SIGKILL` cannot be handled; see [what remains](../docs/operations.md#interrupted-application-tests). Commit `41f203e` has exactly the functional files of `2fbc71e5…`. The `LICENSE` added after it counts as a functional file and changes the fingerprint, but no behaviour.
 
 ## Foundation cycles
 
@@ -94,7 +94,7 @@ The correlation in time is strong and disk contention explains it, but no contro
 
 ## Reproducing
 
-The experiments expect cgroup v2 with the systemd cgroup driver of Docker. With another driver the memory and CPU of the nodes are recorded as 0. Labels such as `A2` or `B5` in the output name a group of checks: `A` stands for the foundation, `B` for the workload.
+The experiments expect cgroup v2 with the systemd cgroup driver of Docker. With another driver the memory and CPU of the nodes are recorded as 0. Labels such as `A2` or `B5` in the output name a group of checks: `A` stands for the foundation, `B` for the workload and for lint, chart and manifest checks.
 
 ```bash
 make test
