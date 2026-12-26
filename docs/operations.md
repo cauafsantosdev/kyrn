@@ -60,7 +60,7 @@ The first start downloads about 1 GB. Later starts reuse `.cache/` and the node 
 | Controllers of an instance restart with `leader election lost` | The disk was too slow for etcd, for example while another instance was being created. They recover without help. Avoid creating instances while others matter. |
 | A connection times out | Usually a network policy. A closed port is refused instead. Check the labels on both sides. |
 
-**After a host restart** the node containers do not start by themselves, and Docker may assign them other addresses. This release does not support resuming such an instance. A stopped cluster cannot prove its identity, so removal needs one more explicit value, which `make down` prints: `make down INSTANCE=… CONFIRM=… OFFLINE_ID=<instance ID>`. It removes only the recorded containers. Then create the instance again. There is no backup yet, so treat all data as disposable.
+**After a host restart** the node containers do not start by themselves, and Docker may assign them other addresses. Resuming such an instance is not supported. A stopped cluster cannot prove its identity, so removal needs one more explicit value, which `make down` prints: `make down INSTANCE=… CONFIRM=… OFFLINE_ID=<instance ID>`. It removes only the recorded containers. Then create the instance again. There is no backup yet, so treat all data as disposable.
 
 **Certificates.** Kubelet and metrics certificates last more than a year. If a kubelet requests a new one, `make up` checks and approves it.
 

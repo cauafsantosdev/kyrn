@@ -4,14 +4,14 @@ Kyrn is a local development and learning platform for one trusted operator. It i
 
 ## Enforced and tested
 
-- **Network**: `kyrn-app` and `kyrn-data` deny all traffic by default in both directions. Allowed flows are DNS, gateway to API, API and worker to PostgreSQL, and migration to PostgreSQL. Tests open connections from the real network namespace of each Pod and distinguish a dropped packet from a refused one.
+- **Network**: `kyrn-app` and `kyrn-data` deny all traffic by default in both directions. Allowed flows are DNS, gateway to API, API and worker to PostgreSQL, and migration to PostgreSQL. Tests open connections from the real network namespace of each Pod and distinguish a dropped packet from a refused one. For the short-lived migration a substitute Pod with the same labels is tested.
 - **Pods**: application, database and gateway namespaces enforce the `restricted` Pod Security level.
 - **Processes and Kubernetes identity**, read from the running processes:
 
   | Process | Non-root, no capabilities, no-new-privs, seccomp | Root filesystem | Kubernetes API token |
   |---|---|---|---|
   | API, worker, PostgreSQL | yes | read-only | none |
-  | Migration Job (from its manifest, it is short-lived) | yes | read-only | none |
+  | Migration Job (declared in its manifest, only the identity is tested) | yes | read-only | none |
   | Envoy, the data plane | yes | writable | none |
   | Envoy Gateway, the controller | yes | read-only | yes, it configures Envoy from cluster objects |
 

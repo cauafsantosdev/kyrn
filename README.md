@@ -1,13 +1,13 @@
 # kyrn
 
-A local Kubernetes platform that can be built, checked, broken, repaired and removed with a few commands. It runs entirely on one Linux machine and touches nothing it did not create.
+A local Kubernetes platform that can be built, checked, broken, repaired and removed with a few commands. It runs entirely on one Linux machine. Its commands change and remove only what Kyrn created, but creating an instance puts load on the disk that [other clusters can notice](results/README.md#effect-on-other-clusters).
 
-This release contains:
+This repository is under development. There is no tagged release and no published image yet. It currently contains:
 
 - **Foundation**: a [kind](https://kind.sigs.k8s.io) cluster with Calico, local persistent storage and a Metrics API with verified certificates.
-- **Workload**: Envoy Gateway, a Go API and worker, PostgreSQL, and default-deny network isolation. A reusable Helm chart deploys further HTTP services through values alone.
+- **Workload**: Envoy Gateway, a Go API and worker, PostgreSQL, and default-deny network isolation. A reusable Helm chart describes further HTTP services through values alone. A second service has been rendered and validated against the API server, but not run.
 
-GitOps, image signing, dashboards, progressive delivery and backups are not part of this release.
+Continuous integration, image publishing and signing, GitOps, dashboards, progressive delivery and backups are not implemented.
 
 ## Requirements
 
@@ -16,7 +16,7 @@ GitOps, image signing, dashboards, progressive delivery and backups are not part
 | Host | Linux amd64, cgroup v2, Docker usable by your account |
 | Commands | bash 5+, make, docker with buildx, curl, jq, openssl 3.2+, tar, awk, sed, flock, ip, ss, realpath, sha256sum |
 | Free memory | 8 GiB for `lite`, 12 GiB for `full` |
-| Docker | The daemon must run on this machine and be reached through a local socket |
+| Docker | Version 28 or later is recommended, because older versions can expose ports published on `127.0.0.1` to hosts on the same network. The daemon must run on this machine and be reached through a local socket. |
 | Free disk | 25 GiB on the filesystems of Docker and of this directory |
 | For `make test` | Go 1.27+ with cgo and a C compiler (race detector), `pgrep` and `setsid` |
 
@@ -59,7 +59,7 @@ make down CONFIRM=dev         # CONFIRM is required because the database holds d
 | `make up` | Creates an instance or reconciles an existing one. Safe to repeat. |
 | `make deploy` | Builds the local image and installs the workload. Safe to repeat. |
 | `make verify` | Runs non-disruptive tests in parallel and records evidence. |
-| `make resilience` | Interrupts the database, API and worker on purpose, and tests slow, failing and repeated releases. Takes about 4.5 minutes. |
+| `make resilience` | Interrupts the database, API and worker on purpose, and tests slow, failing and repeated releases. It changes and restores the schema and the local credentials, so use it on disposable instances. Takes about 4.5 minutes. |
 | `make repeat` | Repeats the setup and proves that nothing changed. Injects and removes drift, so use it on disposable instances. |
 | `make recover-credentials` | Restores lost local database passwords from the cluster. See [operations](docs/operations.md#lost-database-credentials). |
 | `make diff` | Shows drift between the cluster and the desired state. `scripts/diff.sh` exits with 0 for no drift, 1 for drift and 2 if the comparison failed. |
@@ -70,9 +70,9 @@ Settings: `INSTANCE` (default `dev`), `PROFILE` (`full`: two workers, default; `
 
 ## Safety
 
-- Your kubeconfig and current context are never read or changed. Each instance has its own kubeconfig and kubectl cache in `~/.local/state/kyrn`, readable only by your account.
+- Your kubeconfig and current context are never used or changed. Some tests and experiments compute a checksum of `~/.kube/config` to prove that. Each instance has its own kubeconfig and kubectl cache in `~/.local/state/kyrn`, readable only by your account.
 - Every change first proves ownership, while holding a lock on the instance: a random instance ID in private state must match the Docker network, the recorded node containers, the API endpoint with its certificate authority, and a marker inside the cluster. A matching name is not enough. Kyrn refuses to adopt or remove anything else.
-- The API server and the gateway listen on `127.0.0.1` only.
+- The API server and the gateway are published on `127.0.0.1` only. The job API has no authentication, see the Docker version above.
 - Removal lists the claims that would be destroyed and requires `CONFIRM=<instance>`.
 
 ## Documentation

@@ -1,8 +1,8 @@
 # Measured results
 
-Measured on 2026-12-23 for release 0.2.0 on one Linux amd64 machine: 12 logical CPUs, 31 GiB of memory, one SATA SSD, Docker 29.10.2 with overlay2. The machine was in normal desktop use and ran other containers, including a permanent Kyrn instance. Expect other times elsewhere. These are observations from a few runs, not guarantees.
+Measured on 2026-12-23 for version 0.2.0 of the workload, which is not a published release, on one Linux amd64 machine: 12 logical CPUs, 31 GiB of memory, one SATA SSD, Docker 29.10.2 with overlay2. The machine was in normal desktop use and ran other containers, including a permanent Kyrn instance. Expect other times elsewhere. These are observations from a few runs, not guarantees.
 
-Unless stated otherwise, the results below, 24 recorded runs, belong to one revision of the sources. Its functional fingerprint (every public file except Markdown) is
+Unless stated otherwise, the results below, 24 recorded runs, belong to one revision of the sources. Its functional fingerprint (every public file except Markdown) is given below. It was a development revision that is not in the public history, so the numbers cannot be reproduced from a commit, only repeated with the commands at the end.
 
 `f54073d3a0d343a7354b621e1cdbc6d843d7752171b7ea7c4d7e5c8df3b4e137`
 
@@ -19,11 +19,11 @@ Measured on 2026-12-24 with real containers. `tests/app.sh` and `tests/preflight
 | `f54073d3…`, the one above | `INT`, `TERM` | 30, application tests only | 5 |
 | `af0e0316…` | `INT`, `TERM` | 34, application tests only | 0 |
 | `af0e0316…` | `HUP`, repeated `INT` and `TERM`, and the preflight tests | 37, aimed at suspected gaps | 15 |
-| `2fbc71e5…`, the current one | `INT`, `TERM`, `HUP`, also repeated | 214 | 0 |
+| `2fbc71e5…`, the latest one measured | `INT`, `TERM`, `HUP`, also repeated | 214 | 0 |
 
-The rows aim at different moments, so their rates cannot be compared. Three causes were corrected, all of them in these two test scripts: Docker completes a creation after its client was killed, `SIGHUP` was not handled, and a repeated Ctrl-C could end the Docker commands of the cleanup itself. In the current revision all 214 interruptions ended with status 130, 143 or 129 and left no container, network, volume, process or private directory.
+The rows aim at different moments, so their rates cannot be compared. Three causes were corrected, all of them in these two test scripts: Docker completes a creation after its client was killed, `SIGHUP` was not handled, and a repeated Ctrl-C could end the Docker commands of the cleanup itself. In that revision all 214 interruptions ended with status 130, 143 or 129 and left no container, network, volume, process or private directory.
 
-The complete fingerprints are `af0e0316b2e4679ed4b8eca397a9d360f0d07e63633dbed24a19a75af1be154b` and `2fbc71e5af0c9dfd879260c64b04479952cb8041c1874cb9fbbb9a9fb8e4779f`. For the current one, `tests/run.sh static app preflight` was repeated: 130 pass. The other results on this page were not repeated, because nothing that is deployed and no other test uses these two scripts. `SIGKILL` cannot be handled; see [what remains](../docs/operations.md#interrupted-application-tests).
+The complete fingerprints are `af0e0316b2e4679ed4b8eca397a9d360f0d07e63633dbed24a19a75af1be154b` and `2fbc71e5af0c9dfd879260c64b04479952cb8041c1874cb9fbbb9a9fb8e4779f`. For the latter, `tests/run.sh static app preflight` was repeated: 130 pass. The other results on this page were not repeated, because nothing that is deployed and no other test uses these two scripts. `SIGKILL` cannot be handled; see [what remains](../docs/operations.md#interrupted-application-tests). The first public revision has the same functional files as `2fbc71e5…`. The `LICENSE` added after it counts as a functional file and changes the fingerprint, but no behaviour.
 
 ## Foundation cycles
 
@@ -93,6 +93,8 @@ The correlation in time is strong and disk contention explains it, but no contro
 | Chart contract | 2 | 2 |
 
 ## Reproducing
+
+The experiments expect cgroup v2 with the systemd cgroup driver of Docker. With another driver the memory and CPU of the nodes are recorded as 0. Labels such as `A2` or `B5` in the output name a group of checks: `A` stands for the foundation, `B` for the workload.
 
 ```bash
 make test

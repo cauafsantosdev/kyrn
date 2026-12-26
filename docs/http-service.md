@@ -14,7 +14,7 @@
 | `route.*` | Attachment to the shared gateway. An enabled route needs a gateway, at least one exact hostname and at least one path prefix. Wildcards are rejected. |
 | `network.allowFrom`, `network.allowTo` | Named peers. Everything else is denied, except DNS. |
 | `env`, `secretMounts` | Plain settings, and references to existing Secrets mounted below `/run/secrets`. Names that look like credentials are rejected in `env` unless they end in `_FILE`. |
-| `workload.kind` | `Deployment`, or `Rollout` if Argo Rollouts is installed. Rollouts are only rendered in this release, never run. |
+| `workload.kind` | `Deployment`, or `Rollout` if Argo Rollouts is installed. Rollouts are only rendered, never run. |
 | `metrics.enabled` | Adds a ServiceMonitor if its CRD exists, otherwise nothing |
 
 Unknown keys are rejected, and so is removing a default with `null`. The rules for routes, resources and the scrape interval also hold with `--skip-schema-validation`.

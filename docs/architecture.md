@@ -30,7 +30,7 @@
 
 **Readiness decides routing.** Envoy by default uses unready backends once fewer than half are ready. The gateway disables this (`panicThreshold: 0`): with no ready Pod it answers 503 immediately.
 
-**Images by digest.** Third-party images are pulled once, verified, cached as archives and imported into the nodes. The reference image is built locally. Its tag is a hash of every build input, and its config digest is compared on each worker after loading. No registry signature is checked in this release.
+**Images by digest.** Third-party images are pulled once, verified, cached as archives and imported into the nodes. The reference image is built locally. Its tag is a hash of every build input, and its config digest is compared on each worker after loading. No registry signature is checked.
 
 **Helm renders, server-side apply installs.** There are no Helm releases in the cluster. Re-applying is idempotent, and `make diff` compares the same rendered objects.
 
@@ -54,4 +54,4 @@ Lease durations of 1 to 300 seconds are accepted by the chart and by the worker.
 
 Migrations run with the schema owner's credential. They are ordered, checksummed, transactional and serialized by an advisory lock. A migration may only add to what the previous release uses. API and worker therefore accept a schema that is newer than their own and report not ready on an older one. This allows a rollback of the application. The schema itself is never rolled back.
 
-There is only one real application version so far. The tests use this release with synthetic additional migrations, first upgraded and then rolled back. Compatibility between two real versions remains to be tested once a second one exists.
+There is only one real application version so far. The tests use this version with synthetic additional migrations, first upgraded and then rolled back. Compatibility between two real versions remains to be tested once a second one exists.
