@@ -84,3 +84,7 @@ Settings: `INSTANCE` (default `dev`), `PROFILE` (`full`: two workers, default; `
 - [Measured results](results/README.md)
 
 Versions, checksums and digests live in one file: [versions.env](versions.env).
+
+## License
+
+Kyrn is licensed under the [Apache License 2.0](LICENSE). The tools, charts, manifests and images that it downloads keep their own licenses.
