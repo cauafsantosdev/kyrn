@@ -7,9 +7,11 @@
 # shellcheck source=scripts/lib.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/../scripts/lib.sh"
 (($# == 1)) && [[ -s $1/image.tar ]] || die "usage: scripts/scan-image.sh <directory with image.tar>"
-REFUSED=3 DIR=$1 EXCEPTIONS=${KYRN_EXCEPTIONS:-$KYRN_ROOT/policies/supply-chain/exceptions.yaml}
+REFUSED=3 DIR=$(realpath "$1") EXCEPTIONS=$(realpath "${KYRN_EXCEPTIONS:-$KYRN_ROOT/policies/supply-chain/exceptions.yaml}")
 "$KYRN_ROOT/bootstrap/tools.sh" --supply
-trivy() { TRIVY_CACHE_DIR=$KYRN_CACHE/trivy TMPDIR=$KYRN_CACHE/tmp timeout 300 "$KYRN_BIN/trivy" "$@"; }
+# An empty working directory and configuration: no trivy.yaml or .trivyignore counts.
+EMPTY=$(mktemp -d); trap 'rc=$?; rmdir "$EMPTY"; exit "$rc"' EXIT
+trivy() { cd "$EMPTY" && TRIVY_CACHE_DIR=$KYRN_CACHE/trivy TMPDIR=$KYRN_CACHE/tmp timeout 300 "$KYRN_BIN/trivy" --config /dev/null "$@"; }
 mkdir -p "$KYRN_CACHE/tmp"
 
 for i in 1 2 3; do

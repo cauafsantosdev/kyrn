@@ -8,6 +8,7 @@ W=$(mktemp -d); trap 'rc=$?; rm -rf -- "$W"; exit "$rc"' EXIT
 ID=$KYRN_ROOT/policies/supply-chain/identity.env VERIFY=$KYRN_ROOT/scripts/verify-image.sh
 IMAGE=$(sed -n 's/^IMAGE=//p' "$ID")@${PUBLISHED_DIGEST:?set it to the published sha256 digest}
 trusted_image() { "$VERIFY" "$IMAGE" 2>&1 | tail -1; }
+[[ -z ${EVIDENCE_DIR:-} ]] || echo "$IMAGE" > "$EVIDENCE_DIR/published-image"
 check C8 "the published digest has the approved identity and an SBOM" trusted_image
 deviates() {  # <key> <value>
   local rc=0 out; sed "s#^$1=.*#$1=$2#" "$ID" > "$W/id"

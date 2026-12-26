@@ -8,17 +8,17 @@
 | `publish.yaml` | push to `main` | only the job `publish`: write packages, request an identity token | the same tests, then build, scan, publish, sign, attest, verify |
 | `checks.yaml` | called by both | read the repository | the test groups |
 
-Pull requests from forks run the same `ci.yaml`. `pull_request_target` is not used. Actions are pinned by commit, tools by checksum in [versions.env](../versions.env). `tests/workflows.sh` checks these rules and proves with altered copies that each one can fail.
+Pull requests from forks run the same `ci.yaml`. `pull_request_target` is not used. Actions are pinned by commit, tools by checksum in [versions.env](../versions.env). `tests/workflows.sh` checks these rules, and altered copies prove that a violation is found.
 
 ## From source to signed digest
 
 1. The job `build`, without write access, builds the image once, scans that archive and writes the SBOM (SPDX, by Trivy).
 2. The digest and the checksums of archive and SBOM travel as job outputs, separately from the files. The job `publish` compares them. It builds nothing and runs no tests.
 3. The image is pushed by digest, signed with [Cosign](https://docs.sigstore.dev/) without a stored key, and the SBOM is attached as a signed attestation.
-4. Signature and attestation are verified. Only then the tag `src-<fingerprint>` is set, so this tag never names an unverified image, even if a run stops in the middle.
+4. Signature and attestation are verified. Only then the tag `src-<fingerprint>` is set, so the workflow never gives this tag to an unverified image, even if a run stops in the middle.
 5. A separate job verifies the digest again and shows that another issuer, repository, workflow or ref is refused.
 
-If the same sources are already published and verify, nothing is signed again. Every signature and attestation adds a permanent public record to the transparency log of Sigstore. It contains repository, workflow, ref, commit and run, but no e-mail address. While several pushes wait, GitHub keeps only the newest waiting run, so an intermediate commit may have no image.
+If the tag names an image that verifies and was built from the same sources, nothing is signed again. Every signature and attestation adds a permanent public record to the transparency log of Sigstore. It contains repository, workflow, ref, commit and run, but no e-mail address. While several pushes wait, GitHub keeps only the newest waiting run, so an intermediate commit may have no image.
 
 ## Verifying an image
 

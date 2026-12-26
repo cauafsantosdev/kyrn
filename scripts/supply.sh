@@ -33,16 +33,20 @@ load_identity() {
 cosign() { TUF_ROOT=$KYRN_CACHE/sigstore timeout 120 "$KYRN_BIN/cosign" "$@"; }
 
 # trusted <verify|verify-attestation> <image> [option...]: prints the verified
-# records. cosign reports a missing signature with 10 and a foreign one with 12.
+# records. The status of cosign depends on the storage format of the signature: 10 and
+# 12 for the older one, 1 for bundles. For status 1 only its exact words count, and
+# any other message is an error.
 trusted() {
   local what=$1 ref=$2 out err rc=0; shift 2
   err=$(mktemp)
   out=$(cosign "$what" "$ref" --certificate-identity "$CERTIFICATE_IDENTITY" --certificate-oidc-issuer "$ID_ISSUER" "$@" 2> "$err") || rc=$?
   local message; message=$(grep -m1 '^Error: ' "$err" || tail -1 "$err"); rm -f "$err"
-  case $rc in
-    0) printf '%s\n' "$out" ;;
-    10) refuse "$what: no signature: $message" ;;
-    12) refuse "$what: not the approved identity: $message" ;;
+  case $rc:$message in
+    0:*) printf '%s\n' "$out" ;;
+    12:* | 1:*"no matching CertificateIdentity found"* | 1:*"none of the expected identities matched"*)
+      refuse "$what: not the approved identity: $message" ;;
+    10:* | 1:"Error: no matching attestations: " | 1:"Error: no matching attestations:" | 1:"Error: none of the attestations matched the predicate type"*)
+      refuse "$what: no signature: $message" ;;
     *) log "ERROR $what failed with status $rc: $message"; return 1 ;;
   esac
 }
@@ -65,11 +69,25 @@ verify_image() {
 }
 
 # tag_digest <image:tag>: prints the digest, or nothing if the tag does not exist.
+# GHCR answers DENIED for a package that does not exist yet. Taking a real denial for
+# absence is harmless: the push is then denied too, before anything is signed.
 tag_digest() {
-  local out rc=0
-  out=$(timeout 60 "$KYRN_BIN/crane" digest "$1" 2>&1) || rc=$?
+  local out err rc=0
+  err=$(mktemp); out=$(timeout 60 "$KYRN_BIN/crane" digest "$1" 2> "$err") || rc=$?
+  local message; message=$(tail -1 "$err"); rm -f "$err"
   if ((rc == 0)); then printf '%s\n' "$out"; return 0; fi
-  [[ $out == *MANIFEST_UNKNOWN* || $out == *NAME_UNKNOWN* || $out == *"404 Not Found"* ]] || { log "ERROR the registry cannot be read: $(tail -1 <<<"$out")"; return 1; }
+  case $message in
+    *MANIFEST_UNKNOWN* | *NAME_UNKNOWN* | *"404 Not Found"*) ;;
+    *"DENIED: requested access to the resource is denied"*) log "no readable package at ${1%:*} yet, the registry answers DENIED" ;;
+    *) log "ERROR the registry cannot be read: $message"; return 1 ;;
+  esac
+}
+
+# made_from <image@digest> <source tag>: the image itself names these sources. The tag
+# alone proves nothing, because it can be moved to an older image that is also signed.
+made_from() {
+  local label; label=$(timeout 60 "$KYRN_BIN/crane" config "$1" | jq -r '.config.Labels["kyrn.local/build-id"] // ""') || { log "ERROR the configuration of $1 cannot be read"; return 1; }
+  [[ src-$label == "$2" ]] || refuse "$1 was built from other sources: ${label:-no label}"
 }
 
 sum_is() {
@@ -86,7 +104,7 @@ publish_image() {
   [[ $("$KYRN_BIN/crane" digest --tarball "$dir/image.tar") == "$digest" ]] || die "the archive does not have the expected digest"
   known=$(tag_digest "$ID_IMAGE:$tag") || die "cannot tell whether $tag exists"
   if [[ -n $known ]]; then
-    verify_image "$ID_IMAGE@$known" || rc=$?
+    { verify_image "$ID_IMAGE@$known" && made_from "$ID_IMAGE@$known" "$tag"; } || rc=$?
     case $rc in
       0) PUBLISHED=$known OUTCOME=already-published; log "ok    these sources are already published; nothing was signed"; return 0 ;;
       "$REFUSED") log "$tag names an image that is not trusted; it will not be signed, the tag will move" ;;
@@ -96,6 +114,7 @@ publish_image() {
   ref=$ID_IMAGE@$digest
   "$KYRN_BIN/crane" push "$dir/image.tar" "$ref" >/dev/null
   [[ $("$KYRN_BIN/crane" digest "$ref") == "$digest" ]] || die "the registry returned another digest"
+  made_from "$ref" "$tag" || die "the image does not name these sources"
   cosign sign --yes "$ref" >/dev/null || die "signing failed"
   cosign attest --yes --type spdxjson --predicate "$dir/sbom.spdx.json" "$ref" >/dev/null || die "the attestation failed"
   verify_image "$ref" || die "the published image does not verify"

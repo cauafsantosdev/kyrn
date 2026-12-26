@@ -47,6 +47,15 @@ check C8 "control: a foreign image verifies as its own publisher" as "$GOOGLE" "
 check C8 "the same valid signature is refused as Kyrn" status 3 "not the approved identity" as "$KYRN_ISSUER" "$KYRN_ID" "$SIGNED"
 check C8 "the right identity from another issuer is refused" status 3 "not the approved identity" as "$KYRN_ISSUER" "$DISTROLESS" "$SIGNED"
 check C8 "an unsigned image is refused as unsigned" status 3 "no signature" as "$KYRN_ISSUER" "$KYRN_ID" "$UNSIGNED"
+BUNDLE=$(ref "$IMAGE_SIGNED_BUNDLE") AQUA=https://github.com/aquasecurity/trivy/.github/workflows/reusable-release.yaml@refs/tags/v0.77.0
+check C8 "control: a bundle signature verifies as its own publisher" as "$KYRN_ISSUER" "$AQUA" "$BUNDLE"
+check C8 "the same bundle signature is refused as Kyrn" status 3 "not the approved identity" as "$KYRN_ISSUER" "$KYRN_ID" "$BUNDLE"
+check C8 "a bundle signature of another issuer is refused" status 3 "not the approved identity" as "$GOOGLE" "$AQUA" "$BUNDLE"
+# shellcheck disable=SC2034  # read by trusted
+sbom_as() { ID_ISSUER=$KYRN_ISSUER CERTIFICATE_IDENTITY=$1; trusted verify-attestation "$2" --type spdxjson; }
+check C6 "a signature is not taken for an SBOM" status 3 "no signature" sbom_as "$AQUA" "$BUNDLE"
+check C6 "a foreign attestation is refused as foreign" status 3 "not the approved identity" sbom_as "$KYRN_ID" "$BUNDLE"
+check C6 "an image without attestations is refused" status 3 "no signature" sbom_as "$KYRN_ID" "$UNSIGNED"
 check C8 "an unreachable registry is an error, not a refusal" status 1 "ERROR" as "$KYRN_ISSUER" "$KYRN_ID" "127.0.0.1:1/x@$(image_digest "$IMAGE_BUSYBOX")"
 VERIFY=$KYRN_ROOT/scripts/verify-image.sh
 check C7 "a tag is refused" status 3 "needs a digest" "$VERIFY" "$ID_IMAGE:latest"
@@ -93,6 +102,12 @@ check C2 "does not publish from another branch" status 1 "is not a push to" in_r
 check C2 "does not publish from another workflow" status 1 "is not a push to" in_run "$R" "$R/.github/workflows/ci.yaml@$ID_REF" push
 check C2 "does not publish for a pull request" status 1 "is not a push to" in_run "$R" "$F@$ID_REF" pull_request
 check C2 "control: the approved run passes this gate" status 1 "EXPECTED_DIGEST" in_run "$R" "$F@$ID_REF" push
+fork_run() {
+  mkdir "$W/fork"; (cd "$KYRN_ROOT" && cp -R scripts bootstrap policies versions.env "$W/fork/"); ln -s "$KYRN_CACHE" "$W/fork/.cache"
+  sed -i -E 's#^(REPOSITORY=).*#\1Someone/kyrn#; s#^(IMAGE=).*#\1ghcr.io/someone/kyrn-reference#' "$W/fork/policies/supply-chain/identity.env"
+  status 1 "EXPECTED_DIGEST" env GITHUB_ACTIONS=true GITHUB_REPOSITORY=Someone/kyrn GITHUB_WORKFLOW_REF="Someone/kyrn/$ID_WORKFLOW@$ID_REF" GITHUB_EVENT_NAME=push "$W/fork/scripts/publish-image.sh" "$W/none"
+}
+check C9 "a fork with its own identity passes the gate that stopped it" fork_run
 fork() {
   sed -E 's#^(REPOSITORY=).*#\1Someone/kyrn#; s#^(IMAGE=).*#\1ghcr.io/someone/kyrn-reference#' "$ID" > "$W/fork.env"
   identity "$W/fork.env" >/dev/null && status 3 "not the approved repository" "$VERIFY" "$ID_IMAGE@$(image_digest "$IMAGE_BUSYBOX")" "$W/fork.env"
@@ -115,19 +130,23 @@ case $what in
   sign) : > "$W/signed/$d" ;;
   attest) : > "$W/attested/$d" ;;
   verify) [[ -e $W/signed/$d ]] || { echo "Error: no signatures found" >&2; exit 10; } ;;
-  verify-attestation) [[ -e $W/attested/$d ]] || { echo "Error: no matching attestations" >&2; exit 10; }
+  verify-attestation) [[ -e $W/attested/$d ]] || { echo "Error: none of the attestations matched the predicate type: spdxjson, found: x" >&2; exit 1; }
+    [[ ! -e $W/other-subject ]] || d=$(printf 'c%.0s' {1..64})
     printf '{"payload":"%s"}\n' "$(printf '{"predicateType":"https://spdx.dev/Document","subject":[{"digest":{"sha256":"%s"}}]}' "$d" | base64 -w0)" ;;
 esac
 FAKE
 chmod +x "$W/bin/cosign"
 sed -E "s#^(IMAGE=).*#\1127.0.0.1:$PORT/kyrn-reference#" "$ID" > "$W/local.env"; load_identity "$W/local.env"
-candidate() {  # <content>: another small image and its expected values
-  printf '%s' "$1" > "$W/file"; tar -C "$W" -cf "$W/layer.tar" file; rm -f "$W/dist/image.tar"
-  "$REAL_BIN/crane" append --oci-empty-base -f "$W/layer.tar" -t example.test/x:1 -o "$W/dist/image.tar" >/dev/null 2>&1
+BUILD=$(printf 'a%.0s' {1..40}) T=src-$(printf 'a%.0s' {1..40})
+candidate() {  # <content> [source identity]: another small image and its expected values
+  printf '%s' "$1" > "$W/file"; tar -C "$W" --mtime=@0 -cf "$W/layer.tar" file; rm -f "$W/dist/image.tar"
+  local base=127.0.0.1:$PORT/base:1
+  "$REAL_BIN/crane" append --oci-empty-base -f "$W/layer.tar" -t "$base" >/dev/null 2>&1
+  "$REAL_BIN/crane" mutate "$base" --label "kyrn.local/build-id=${2:-$BUILD}" -t "$base" -o "$W/dist/image.tar" >/dev/null 2>&1
   echo '{}' > "$W/dist/sbom.spdx.json"
   DIGEST=$("$REAL_BIN/crane" digest --tarball "$W/dist/image.tar") SUM=$(sha256sum < "$W/dist/image.tar" | cut -d' ' -f1) SBOM=$(sha256sum < "$W/dist/sbom.spdx.json" | cut -d' ' -f1)
 }
-T=src-$(printf 'a%.0s' {1..40}); tagged() { tag_digest "$ID_IMAGE:$T"; }
+tagged() { tag_digest "$ID_IMAGE:$T"; }
 publish() { : > "$W/calls"; publish_image "$W/dist" "$DIGEST" "$SUM" "$SBOM" "$T"; echo "$OUTCOME $PUBLISHED"; }
 steps() { cut -d' ' -f1 "$W/calls" | paste -sd' '; }
 fails_at() {  # <step> <message>: publishing stops and leaves no trusted name
@@ -144,6 +163,11 @@ check C7 "one changed byte in the archive is refused" one_byte
 check C7 "a failure while signing leaves no tag" fails_at sign "signing failed"
 check C7 "a failure while attesting leaves no tag" fails_at attest "the attestation failed"
 check C7 "a failure while verifying leaves no tag" fails_at verify "does not verify"
+other_sources() { local DIGEST SUM SBOM; candidate zero "$(printf 'd%.0s' {1..40})"; status 1 "does not name these sources" publish && equals "$(steps)" ""; }
+check C7 "an image of other sources is not signed" other_sources
+candidate one
+other_subject() { touch "$W/other-subject"; local rc=0; status 1 "no SBOM for this digest" publish || rc=1; rm "$W/other-subject"; ((rc == 0)) && equals "$(tagged)" ""; }
+check C6 "an SBOM of another digest does not count" other_subject
 published() { equals "$(publish 2>/dev/null)" "published $FIRST" && equals "$(steps)" "sign attest verify verify-attestation" && equals "$(tagged)" "$FIRST"; }
 check C7 "a repeated run completes, and tags last" published
 again() { equals "$(publish 2>/dev/null)" "already-published $FIRST" && equals "$(steps)" "verify verify-attestation"; }
@@ -157,5 +181,17 @@ foreign() {
   equals "$(publish 2>/dev/null)" "published $SECOND" && equals "$(tagged)" "$SECOND" && ! grep -E "^(sign|attest) ${FIRST#*:}" "$W/calls" && echo "only the digest of this run was signed"
 }
 check C7 "an untrusted tag is replaced, never signed" foreign
+moved() {
+  local old=$SECOND; T=src-$(printf 'e%.0s' {1..40}); "$REAL_BIN/crane" tag "$ID_IMAGE@$old" "$T"; candidate three "$(printf 'e%.0s' {1..40})"
+  equals "$(publish 2>/dev/null)" "published $DIGEST" && equals "$(tagged)" "$DIGEST" && ! grep -E "^(sign|attest) ${old#*:}" "$W/calls" && echo "a tag moved to an older signed image is repaired"
+}
+check C7 "a trusted image of other sources does not count as published" moved
+asked() { local KYRN_BIN=$W/$1; tag_digest "$ID_IMAGE:$T"; }
+denied() { status 0 "no readable package" asked denied && status 1 "cannot be read" asked refused; }
+mkdir "$W/denied" "$W/refused"
+printf '#!/bin/sh\necho "Error: GET https://ghcr.io/token: DENIED: requested access to the resource is denied" >&2; exit 1\n' > "$W/denied/crane"
+printf '#!/bin/sh\necho "Error: GET https://ghcr.io/token: UNAUTHORIZED: authentication required" >&2; exit 1\n' > "$W/refused/crane"; chmod +x "$W/denied/crane" "$W/refused/crane"
+check C7 "the answer of GHCR for a new package is not a failure" denied
 outage() { kill "$REGISTRY"; wait "$REGISTRY" 2>/dev/null || true; status 1 "cannot tell whether" publish && equals "$(steps)" ""; }
+candidate two
 check C7 "an unreachable registry is not an unpublished image" outage
