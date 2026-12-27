@@ -8,8 +8,8 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
 source "$KYRN_ROOT/scripts/supply.sh"
 "$KYRN_ROOT/bootstrap/tools.sh" --dev
 "$KYRN_ROOT/bootstrap/tools.sh" --supply
-W=$(mktemp -d) REGISTRY=''
-trap 'rc=$?; [[ -z $REGISTRY ]] || kill "$REGISTRY" 2>/dev/null || true; rm -rf -- "$W"; exit "$rc"' EXIT
+W=$(mktemp -d) REGISTRY='' LISTENER=''
+trap 'rc=$?; for p in $REGISTRY $LISTENER; do kill "$p" 2>/dev/null || true; done; rm -rf -- "$W"; exit "$rc"' EXIT
 POLICY=$KYRN_ROOT/policies/supply-chain REAL_BIN=$KYRN_BIN
 status() {  # <status> <expected message> <command...>: exact status and reason
   local want=$1 text=$2 rc=0 out; shift 2
@@ -63,6 +63,41 @@ check C8 "an unreachable registry is an error, not a refusal" status 1 "ERROR" a
 VERIFY=$KYRN_ROOT/scripts/verify-image.sh
 check C7 "a tag is refused" status 3 "needs a digest" "$VERIFY" "$ID_IMAGE:latest"
 check C8 "another repository is refused" status 3 "not the approved repository" "$VERIFY" "$UNSIGNED"
+
+# --- reading without a login ----------------------------------------------------------
+# The command in docs/supply-chain.md must not use any login. This server asks for one
+# and records what it receives.
+record_logins() {
+  perl -MIO::Socket::INET -e '
+    my $s = IO::Socket::INET->new(LocalAddr => "127.0.0.1", Listen => 9) or die; $| = 1; print $s->sockport, "\n";
+    while (my $c = $s->accept) { my $auth = "none"; my $first = <$c> // "";
+      $first =~ /^[A-Z]+ \/.* HTTP/ or next;   # an attempt with TLS
+      while (<$c>) { $auth = $1 if /^Authorization: (.*?)\r?$/i; last if /^\r?$/ } print "$auth\n";
+      print $c "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"x\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"; close $c }' >> "$W/logins" &
+  LISTENER=$!
+}
+record_logins
+LISTEN_PORT=$(eventually 5 grep -m1 . "$W/logins")
+mkdir -p "$W/run/containers"; LOGIN=$(printf 'nobody:not-a-password' | base64)
+printf '{"auths":{"127.0.0.1:%s":{"auth":"%s"}}}\n' "$LISTEN_PORT" "$LOGIN" > "$W/run/containers/auth.json"
+sed -E "s#^(IMAGE=).*#\1127.0.0.1:$LISTEN_PORT/x#" "$ID" > "$W/listener.env"
+# anonymous <command>: run it for a user who has only a login of Podman, and print what
+# was sent.
+anonymous() {
+  : > "$W/logins"
+  (cd "$KYRN_ROOT" && env -u DOCKER_CONFIG -u REGISTRY_AUTH_FILE HOME="$W/run" XDG_RUNTIME_DIR="$W/run" bash -c "$1") >/dev/null 2>&1 || true
+  sort -u "$W/logins"
+}
+TARGET="127.0.0.1:$LISTEN_PORT/x@$(image_digest "$IMAGE_BUSYBOX") $W/listener.env"
+DOCUMENTED=$(sed -n 's/^ *\((export DOCKER_CONFIG=.*\)$/\1/p' "$KYRN_ROOT/docs/supply-chain.md")
+no_login() { [[ $DOCUMENTED == *"<IMAGE>@sha256:<digest>"* ]] || { echo "the command was not found"; return 1; }; yields none anonymous "${DOCUMENTED/<IMAGE>@sha256:<digest>/$TARGET}"; }
+sends_login() {
+  local sent; sent=$(anonymous "DOCKER_CONFIG=\$(mktemp -d) scripts/verify-image.sh $TARGET")
+  grep -F -x -q "Basic $LOGIN" <<<"$sent" && echo "the login was sent"
+}
+check C11 "control: without the empty config.json a login of Podman is sent" sends_login
+check C11 "the documented check of a public package sends no login" no_login
+kill "$LISTENER"; LISTENER=''
 
 # --- exceptions ---------------------------------------------------------------------
 # exceptions_ok <file>: the rules stated at the top of the file.
