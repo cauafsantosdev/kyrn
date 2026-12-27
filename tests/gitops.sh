@@ -197,7 +197,14 @@ pod() {  # <namespace> <image> [init image] [ephemeral image]
   jq -cn --arg ns "$1" --arg i "$2" --arg init "${3:-}" --arg e "${4:-}" '{apiVersion:"v1",kind:"Pod",metadata:{name:"p",namespace:$ns},
     spec:({containers:[{name:"c",image:$i}]} + (if $init=="" then {} else {initContainers:[{name:"i",image:$init}]} end) + (if $e=="" then {} else {ephemeralContainers:[{name:"e",image:$e}]} end))}'
 }
-judge() {  # <policy> <accepted|denied|ignored> <reason> <pod arguments...>
+# Without an answer from the registry or Sigstore there is no verdict. Only then the
+# question is asked again, at most three times.
+judge() {
+  local n rc
+  for n in 1 2 3; do rc=0; judge_once "$@" || rc=$?; ((rc == INCONCLUSIVE)) || break; echo "no verdict in attempt $n"; done
+  return "$rc"
+}
+judge_once() {  # <policy> <accepted|denied|ignored> <reason> <pod arguments...>
   local policy=$1 want=$2 reason=$3 d out got; shift 3
   d=$(mktemp -d "$W/j.XXXXXX"); mkdir "$d/docker"; echo '{}' > "$d/docker/config.json"; pod "$@" > "$d/pod.json"
   out=$(HOME=$d DOCKER_CONFIG=$d/docker timeout 120 "$KYRN_BIN/kyverno" apply "$W/$policy.yaml" --resource "$d/pod.json" --values-file "$W/values.yaml" --registry 2>&1) || true
@@ -205,8 +212,7 @@ judge() {  # <policy> <accepted|denied|ignored> <reason> <pod arguments...>
     "pass: 1, fail: 0, warn: 0, error: 0, skip: 0"*) got=accepted ;; "pass: 0, fail: 1, warn: 0, error: 0, skip: 0"*) got=denied ;;
     "pass: 0, fail: 0, warn: 0, error: 0, skip: 0"*) got=ignored ;; *) got=error ;;
   esac
-  # Without an answer from the registry or Sigstore there is no verdict.
-  if [[ $got == error || $out == *"failed to initialize TUF"* || $out == *"dial tcp"* || $out == *"TOOMANYREQUESTS"* ]]; then tail -c 500 <<<"$out"; return "$INCONCLUSIVE"; fi
+  if [[ $got == error || $out == *"failed to initialize TUF"* || $out == *"dial tcp"* || $out == *"TOOMANYREQUESTS"* ]]; then grep -iE "error|timeout|dial" <<<"$out" | tail -3 | cut -c1-300; return "$INCONCLUSIVE"; fi
   [[ $got == "$want" && $out == *"$reason"* ]] || { echo "$got instead of $want: $(tail -c 500 <<<"$out")"; return 1; }
   echo "$got${reason:+: $reason}"
 }
