@@ -47,6 +47,17 @@ refuses() {
 
 equals() { if [[ $1 == "$2" ]]; then echo "$1"; else echo "expected '$2', got '$1'"; return 1; fi; }
 
+# yields <expected> <command...>: must succeed and print exactly this. "equals
+# "$(command)" ..." would ignore the status, and a failed command that prints
+# nothing would pass for an empty result.
+yields() {
+  local want=$1 out err rc; shift
+  err=$(mktemp)
+  set +e; out=$(set -e; "$@" 2> "$err"); rc=$?; set -e
+  ((rc == 0)) || { echo "status $rc: $out $(< "$err")"; rm -f -- "$err"; return 1; }
+  rm -f -- "$err"; equals "$out" "$want"
+}
+
 # eventually <seconds> <command...>: retry until success, then print its output.
 eventually() {
   local limit=$1 start=$SECONDS out; shift

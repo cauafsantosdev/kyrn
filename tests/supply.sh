@@ -18,11 +18,13 @@ status() {  # <status> <expected message> <command...>: exact status and reason
   grep -F -m1 -- "$text" <<<"$out" || { echo "wrong reason: $out"; return 1; }
 }
 
+changed() { local rc=0; cmp -s "$1" "$2" || rc=$?; ((rc == 1)) || { echo "nothing changed"; exit 1; }; }
+
 # --- approved identity ------------------------------------------------------------
 ID=$POLICY/identity.env
 identity() { (load_identity "$1" && echo "$CERTIFICATE_IDENTITY for $ID_IMAGE"); }
 check C8 "the identity file is valid" identity "$ID"
-variant() { sed -E "$1" "$ID" > "$W/id"; cmp -s "$ID" "$W/id" && { echo "nothing changed"; return 1; }; status 1 "$2" identity "$W/id"; }
+variant() { sed -E "$1" "$ID" > "$W/id"; changed "$ID" "$W/id"; status 1 "$2" identity "$W/id"; }
 check C8 "rejects a missing key" variant '/^REF=/d' "REF is missing"
 check C8 "rejects a repeated key" variant 's/^REF=.*/&\n&/' "REF appears twice"
 check C8 "rejects an unknown key" variant 's#^REF=.*#&\nSKIP=1#' "unexpected line"
@@ -35,7 +37,8 @@ check C8 "the file is data, not code" not_code
 
 # --- verification against real registries --------------------------------------------
 ref() { echo "$(image_repo "$1")@$(image_digest "$1")"; }
-SIGNED=$(ref "$IMAGE_RUNTIME") UNSIGNED=$(ref "$IMAGE_BUSYBOX")
+SIGNED=$(ref "$IMAGE_RUNTIME")
+UNSIGNED=$(ref "$IMAGE_BUSYBOX")
 as() {  # <issuer> <certificate identity> <image>
   # shellcheck disable=SC2034  # read by trusted
   ID_ISSUER=$1 CERTIFICATE_IDENTITY=$2
@@ -64,10 +67,12 @@ check C8 "another repository is refused" status 3 "not the approved repository" 
 # --- exceptions ---------------------------------------------------------------------
 # exceptions_ok <file>: the rules stated at the top of the file.
 exceptions_ok() {
-  local c; c=$(mktemp -d "$W/x.XXXX"); mkdir "$c/templates"; cp "$1" "$c/in.yaml"
+  local c now end; c=$(mktemp -d "$W/x.XXXX"); mkdir "$c/templates"
+  cp "$1" "$c/in.yaml" || { echo "cannot read $1"; return 1; }
+  now=$(date -u +%F) || return 1; end=$(date -u -d '+90 days' +%F) || return 1
   printf 'apiVersion: v2\nname: x\nversion: 0.0.0\n' > "$c/Chart.yaml"
   printf 'kind: ConfigMap\napiVersion: v1\nmetadata: {name: x}\ndata:\n  json: {{ .Files.Get "in.yaml" | fromYaml | toJson | quote }}\n' > "$c/templates/x.yaml"
-  helm_template x "$c" | sed -n 's/^  json: //p' | jq -er --arg now "$(date -u +%F)" --arg end "$(date -u -d '+90 days' +%F)" 'fromjson
+  helm_template x "$c" | sed -n 's/^  json: //p' | jq -er --arg now "$now" --arg end "$end" 'fromjson
     | if .Error or keys!=["vulnerabilities"] or (.vulnerabilities|type)!="array" then error("only a list of vulnerabilities is accepted") else . end
     | .vulnerabilities[] |= (if (keys-["expired_at","id","purls","statement"])!=[] then error("unknown key in \(.id)")
       elif (.id//""|test("^(CVE-[0-9]{4}-[0-9]{4,}|GHSA(-[0-9a-z]{4}){3})$")|not) then error("invalid id")
@@ -82,14 +87,18 @@ check C5 "the exceptions of this repository are valid" exceptions_ok "$POLICY/ex
 entry() {  # <id> <purls> <statement> <expiry>
   printf 'vulnerabilities:\n  - id: %s\n    purls: %s\n    statement: "%s"\n    expired_at: %s\n' "$@" > "$W/e.yaml"
 }
-WHY="the affected function is not called" SOON=$(date -u -d '+30 days' +%F) PURL='["pkg:golang/golang.org/x/text@v0.3.0"]'
+SOON=$(date -u -d '+30 days' +%F)
+PAST=$(date -u -d yesterday +%F)
+LATE=$(date -u -d '+91 days' +%F)
+WHY="the affected function is not called" PURL='["pkg:golang/golang.org/x/text@v0.3.0"]'
 rejected() { status 5 "$1" exceptions_ok "$W/e.yaml"; }
 entry CVE-2022-32149 "$PURL" "$WHY" "$SOON"; check C5 "control: a complete exception is accepted" exceptions_ok "$W/e.yaml"
-entry CVE-2022-32149 "$PURL" "$WHY" "$(date -u -d yesterday +%F)"; check C5 "rejects an expired exception" rejected "expired"
-entry CVE-2022-32149 "$PURL" "$WHY" "$(date -u -d '+91 days' +%F)"; check C5 "rejects an exception of more than 90 days" rejected "more than 90 days"
+entry CVE-2022-32149 "$PURL" "$WHY" "$PAST"; check C5 "rejects an expired exception" rejected "expired"
+entry CVE-2022-32149 "$PURL" "$WHY" "$LATE"; check C5 "rejects an exception of more than 90 days" rejected "more than 90 days"
 entry CVE-2022-32149 "$PURL" "later" "$SOON"; check C5 "rejects an exception without a reason" rejected "no reason"
 entry CVE-2022-32149 "[]" "$WHY" "$SOON"; check C5 "rejects an exception for every package" rejected "exact packages are missing"
 entry "CVE-*" "$PURL" "$WHY" "$SOON"; check C5 "rejects a pattern as identifier" rejected "invalid id"
+check C5 "a missing exceptions file is an error" status 1 "cannot read" exceptions_ok "$W/none.yaml"
 
 # --- where publishing may run -----------------------------------------------------------
 in_run() {  # <repository> <workflow ref> <event>
@@ -144,17 +153,24 @@ candidate() {  # <content> [source identity]: another small image and its expect
   "$REAL_BIN/crane" append --oci-empty-base -f "$W/layer.tar" -t "$base" >/dev/null 2>&1
   "$REAL_BIN/crane" mutate "$base" --label "kyrn.local/build-id=${2:-$BUILD}" -t "$base" -o "$W/dist/image.tar" >/dev/null 2>&1
   echo '{}' > "$W/dist/sbom.spdx.json"
-  DIGEST=$("$REAL_BIN/crane" digest --tarball "$W/dist/image.tar") SUM=$(sha256sum < "$W/dist/image.tar" | cut -d' ' -f1) SBOM=$(sha256sum < "$W/dist/sbom.spdx.json" | cut -d' ' -f1)
+  DIGEST=$("$REAL_BIN/crane" digest --tarball "$W/dist/image.tar")
+  SUM=$(sha256sum < "$W/dist/image.tar" | cut -d' ' -f1)
+  SBOM=$(sha256sum < "$W/dist/sbom.spdx.json" | cut -d' ' -f1)
 }
 tagged() { tag_digest "$ID_IMAGE:$T"; }
 publish() { : > "$W/calls"; publish_image "$W/dist" "$DIGEST" "$SUM" "$SBOM" "$T"; echo "$OUTCOME $PUBLISHED"; }
 steps() { cut -d' ' -f1 "$W/calls" | paste -sd' '; }
+not_signed() {  # <digest>: grep must have read the calls and found none
+  local rc=0; grep -E "^(sign|attest) ${1#*:}" "$W/calls" || rc=$?
+  ((rc == 1)) || { echo "signed, or the calls cannot be read: status $rc"; return 1; }
+}
 fails_at() {  # <step> <message>: publishing stops and leaves no trusted name
   echo "$1" > "$W/fail"; local rc=0; status 1 "$2" publish || rc=1; rm -f "$W/fail"
-  ((rc == 0)) && equals "$(tagged)" "${3:-}"
+  ((rc == 0)) || return 1
+  yields "${3:-}" tagged
 }
 candidate one; FIRST=$DIGEST
-wrong() { local SUM=$SUM SBOM=$SBOM DIGEST=$DIGEST; printf -v "$1" '%s' "$2"; status 1 "$3" publish && equals "$(steps)" ""; }
+wrong() { local SUM=$SUM SBOM=$SBOM DIGEST=$DIGEST; printf -v "$1" '%s' "$2"; status 1 "$3" publish; yields "" steps; }
 check C7 "a changed archive is refused before the registry" wrong SUM "$(printf 'b%.0s' {1..64})" "image.tar is not the file"
 check C6 "a changed SBOM is refused before the registry" wrong SBOM "$(printf 'b%.0s' {1..64})" "sbom.spdx.json is not the file"
 check C7 "another digest is refused before the registry" wrong DIGEST "sha256:$(printf 'b%.0s' {1..64})" "does not have the expected digest"
@@ -163,27 +179,27 @@ check C7 "one changed byte in the archive is refused" one_byte
 check C7 "a failure while signing leaves no tag" fails_at sign "signing failed"
 check C7 "a failure while attesting leaves no tag" fails_at attest "the attestation failed"
 check C7 "a failure while verifying leaves no tag" fails_at verify "does not verify"
-other_sources() { local DIGEST SUM SBOM; candidate zero "$(printf 'd%.0s' {1..40})"; status 1 "does not name these sources" publish && equals "$(steps)" ""; }
+other_sources() { local DIGEST SUM SBOM; candidate zero "$(printf 'd%.0s' {1..40})"; status 1 "does not name these sources" publish; yields "" steps; }
 check C7 "an image of other sources is not signed" other_sources
 candidate one
-other_subject() { touch "$W/other-subject"; local rc=0; status 1 "no SBOM for this digest" publish || rc=1; rm "$W/other-subject"; ((rc == 0)) && equals "$(tagged)" ""; }
+other_subject() { touch "$W/other-subject"; local rc=0; status 1 "no SBOM for this digest" publish || rc=1; rm "$W/other-subject"; ((rc == 0)) || return 1; yields "" tagged; }
 check C6 "an SBOM of another digest does not count" other_subject
-published() { equals "$(publish 2>/dev/null)" "published $FIRST" && equals "$(steps)" "sign attest verify verify-attestation" && equals "$(tagged)" "$FIRST"; }
+published() { yields "published $FIRST" publish; yields "sign attest verify verify-attestation" steps; yields "$FIRST" tagged; }
 check C7 "a repeated run completes, and tags last" published
-again() { equals "$(publish 2>/dev/null)" "already-published $FIRST" && equals "$(steps)" "verify verify-attestation"; }
+again() { yields "already-published $FIRST" publish; yields "verify verify-attestation" steps; }
 check C7 "published sources are not signed again" again
 candidate two; SECOND=$DIGEST
-other_build() { equals "$(publish 2>/dev/null)" "already-published $FIRST" && equals "$(tagged)" "$FIRST"; }
+other_build() { yields "already-published $FIRST" publish; yields "$FIRST" tagged; }
 check C7 "another build of published sources is not signed" other_build
 rm "$W/attested/${FIRST#*:}"
 check C7 "a signature without SBOM does not count; a failed repair keeps the tag" fails_at sign "signing failed" "$FIRST"
 foreign() {
-  equals "$(publish 2>/dev/null)" "published $SECOND" && equals "$(tagged)" "$SECOND" && ! grep -E "^(sign|attest) ${FIRST#*:}" "$W/calls" && echo "only the digest of this run was signed"
+  yields "published $SECOND" publish; yields "$SECOND" tagged; not_signed "$FIRST"; echo "only the digest of this run was signed"
 }
 check C7 "an untrusted tag is replaced, never signed" foreign
 moved() {
   local old=$SECOND; T=src-$(printf 'e%.0s' {1..40}); "$REAL_BIN/crane" tag "$ID_IMAGE@$old" "$T"; candidate three "$(printf 'e%.0s' {1..40})"
-  equals "$(publish 2>/dev/null)" "published $DIGEST" && equals "$(tagged)" "$DIGEST" && ! grep -E "^(sign|attest) ${old#*:}" "$W/calls" && echo "a tag moved to an older signed image is repaired"
+  yields "published $DIGEST" publish; yields "$DIGEST" tagged; not_signed "$old"; echo "a tag moved to an older signed image is repaired"
 }
 check C7 "a trusted image of other sources does not count as published" moved
 asked() { local KYRN_BIN=$W/$1; tag_digest "$ID_IMAGE:$T"; }
@@ -192,6 +208,12 @@ mkdir "$W/denied" "$W/refused"
 printf '#!/bin/sh\necho "Error: GET https://ghcr.io/token: DENIED: requested access to the resource is denied" >&2; exit 1\n' > "$W/denied/crane"
 printf '#!/bin/sh\necho "Error: GET https://ghcr.io/token: UNAUTHORIZED: authentication required" >&2; exit 1\n' > "$W/refused/crane"; chmod +x "$W/denied/crane" "$W/refused/crane"
 check C7 "the answer of GHCR for a new package is not a failure" denied
-outage() { kill "$REGISTRY"; wait "$REGISTRY" 2>/dev/null || true; status 1 "cannot tell whether" publish && equals "$(steps)" ""; }
+outage() { kill "$REGISTRY"; wait "$REGISTRY" 2>/dev/null || true; status 1 "cannot tell whether" publish; yields "" steps; }
 candidate two
 check C7 "an unreachable registry is not an unpublished image" outage
+# The helpers above must not take a failed observation for an empty one.
+blind() {
+  refuses "the registry cannot be read" yields "" tagged
+  mv "$W/calls" "$W/calls.away"; refuses "No such file" yields "" steps; refuses "cannot be read: status 2" not_signed "$FIRST"; mv "$W/calls.away" "$W/calls"
+}
+check C7 "control: an unreadable tag or record is not an empty one" blind
