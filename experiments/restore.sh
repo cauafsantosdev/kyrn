@@ -27,6 +27,7 @@ closed() (
   load_images "$(expected_workers)" "$IMAGE_SEALED_SECRETS"
   kapply "$KYRN_ROOT/policies/namespaces.yaml"; kapply "$KYRN_ROOT/platform/argocd/namespaces.yaml"
   apply_sealing_key "$W"; install_sealed_secrets "$id"
+  # shellcheck disable=SC2329  # called by eventually
   stays_closed() {
     local m; m=$(kc -n "${1%/*}" get sealedsecrets.bitnami.com "${1#*/}" -o json | jq -er '.status.conditions[]|select(.type=="Synced" and .status=="False").message')
     [[ $m == *"no key could decrypt secret"* ]] && absent -n "${1%/*}" secret "${1#*/}" >/dev/null
