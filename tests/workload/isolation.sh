@@ -100,9 +100,9 @@ denied "database to API"                $DATA $pg "$api_ip" 8080
 settle
 
 # --- identities and privileges ------------------------------------------------
-distinct() {
+distinct() {  # without the disposable services of tests that run at the same time
   local s jobs
-  s=$(kc get pods -A -l app.kubernetes.io/part-of=kyrn -o json | jq -r '[.items[]|select(.metadata.namespace|test("^kyrn-(app|data)$"))|"\(.metadata.labels["app.kubernetes.io/name"])=\(.spec.serviceAccountName)"]|unique|join(" ")')
+  s=$(kc get pods -A -l app.kubernetes.io/part-of=kyrn -o json | jq -r '[.items[]|select(.metadata.namespace|test("^kyrn-(app|data)$"))|select(.metadata.labels["app.kubernetes.io/name"]|startswith("kyrn-test-")|not)|"\(.metadata.labels["app.kubernetes.io/name"])=\(.spec.serviceAccountName)"]|unique|join(" ")')
   # The Pod of a finished migration may be gone, so its Job is examined.
   jobs=$(kc -n $DATA get jobs -l app.kubernetes.io/name=migrate -o json | jq -r '[.items[].spec.template.spec|"\(.serviceAccountName) token=\(.automountServiceAccountToken)"]|unique|join(" ")')
   equals "${s/ migrate=migrate/}, migration as $jobs" "api=api postgres=postgres worker=worker, migration as migrate token=false"

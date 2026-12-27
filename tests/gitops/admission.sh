@@ -40,7 +40,8 @@ debug() {  # an ephemeral container in a running Pod
 }
 check C5 "control: the published image as an ephemeral container is accepted" debug "$IMAGE_PUBLISHED"
 check C5 "an unsigned ephemeral container is denied" refuses "ephemeral container is not signed" debug "$IMAGE_UNSIGNED"
-swap() { kc -n kyrn-app set image "pod/$running" "api=$IMAGE_UNSIGNED" --dry-run=server -o name; }
+container=$(kc -n kyrn-app get pod "$running" -o jsonpath='{.spec.containers[0].name}')
+swap() { kc -n kyrn-app set image "pod/$running" "$container=$IMAGE_UNSIGNED" --dry-run=server -o name; }
 check C5 "changing a running Pod to an unsigned image is denied" refuses "no signatures found" swap
 label_only() { kc -n kyrn-app label pod "$running" kyrn.local/test-label=x --dry-run=server -o name; }
 check C5 "control: a label of a running Pod can be changed" label_only

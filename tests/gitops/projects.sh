@@ -11,6 +11,7 @@ test_app repository reference kyrn-app "$FOREIGN"
 test_app namespace reference default "$(git_source tests/fixtures/gitops/allowed)"
 test_app default default kyrn-app "$(git_source tests/fixtures/gitops/allowed)"
 test_app secret reference kyrn-app "$(git_source tests/fixtures/gitops/secret)"
+test_app role reference kyrn-app "$(git_source tests/fixtures/gitops/role)"
 test_app cluster reference kyrn-app "$(git_source tests/fixtures/gitops/cluster)"
 test_app revision reference kyrn-app "$(git_source tests/fixtures/gitops/allowed | jq -c '.targetRevision="no-such-revision"')"
 
@@ -20,8 +21,11 @@ check C4 "control: its object exists" created
 check C4 "another repository is refused" eventually 90 explains repository "is not permitted in project 'reference'"
 check C4 "another namespace is refused" eventually 90 explains namespace "do not match any of the allowed destinations in project 'reference'"
 check C4 "the default project is refused" eventually 90 explains default "is not permitted in project 'default'"
-check C4 "a Secret is refused" eventually 120 explains secret "is not permitted in project reference"
+# Argo CD compares before it asks the project, and it may not even read a Secret.
+check C4 "a Secret is refused" eventually 120 explains secret 'argocd-application-controller" cannot get resource "secrets"'
 check C4 "the Secret does not exist" absent -n kyrn-app secret kyrn-test-secret
+check C4 "a Role is refused in an allowed namespace" eventually 120 explains role "is not permitted in project reference"
+check C4 "the Role does not exist" absent -n kyrn-app role kyrn-test-role
 check C4 "a cluster resource is refused" eventually 120 explains cluster "is not permitted in project reference"
 check C4 "the cluster resource does not exist" absent clusterrole kyrn-test-cluster
 check C4 "a missing revision is reported as such" eventually 120 explains revision "no-such-revision"
