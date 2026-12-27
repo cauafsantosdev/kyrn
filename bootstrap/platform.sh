@@ -140,30 +140,62 @@ refresh_applications() { kc -n argocd annotate applications.argoproj.io "$@" arg
 
 # --- handover ---------------------------------------------------------------------------
 
-# Every object of the child Applications as "<resource.version.group> <namespace> <name>".
+# Every object of the child Applications as "<Kind.version.group> <namespace> <name> <Application>".
+# The group of core kinds is empty and leaves a final dot, which kubectl needs.
 managed_objects() {
-  applications | jq -r '.items[]|select(.metadata.name!="root")|.status.resources[]?|select(.hook!=true)|
-    "\(.kind).\(.version).\(.group // "") \(.namespace // "-") \(.name)"' | sort -u
+  applications | jq -r '.items[]|select(.metadata.name!="root")|.metadata.name as $app|.status.resources[]?|select(.hook!=true)|
+    "\(.kind).\(.version).\(.group // "") \(.namespace // "-") \(.name) \($app)"' | sort -u
 }
 has_manager() { jq -e --arg m "$1" 'any(.metadata.managedFields[]?; .manager==$m)' >/dev/null; }
+
+# with_managers <function>: call it with the object of every line as standard input
+# and "<kind> <namespace> <name> <Application>" as arguments.
+with_managers() {
+  local kind ns name app object args list
+  list=$(managed_objects); [[ -n $list ]] || { log "Argo CD reports no managed objects"; return 1; }
+  while read -r kind ns name app <&3; do
+    args=(); [[ $ns == - ]] || args=(-n "$ns")
+    object=$(kc "${args[@]}" get "$kind" "$name" --show-managed-fields -o json) || return 1
+    "$1" "$kind" "$ns" "$name" "$app" <<<"$object" || return 1
+  done 3<<<"$list"
+}
+unclaimed() { has_manager argocd-controller || echo "$4"; }
+leftover() { ! has_manager kyrn-bootstrap || echo "$1 $2/$3"; }
+
+# Argo CD does not write an object that already matches Git. One explicit full
+# synchronization makes it an owner of every field that Git contains.
+claim_objects() {
+  local app apps started
+  apps=$(with_managers unclaimed | sort -u) || return 1
+  for app in $apps; do
+    started=$(date -u +%FT%TZ)
+    kc -n argocd patch applications.argoproj.io "$app" --type=merge -p '{"operation":{"initiatedBy":{"username":"kyrn-bootstrap"},"sync":{"prune":false,"syncOptions":["ServerSideApply=true"]}}}' >/dev/null
+    wait_for 180 "Application $app took over all its objects" sync_finished_since "$app" "$started"
+  done
+}
+sync_finished_since() {
+  applications | jq -e --arg n "$1" --arg t "$2" '.items[]|select(.metadata.name==$n)|(.operation==null) and .status.operationState.phase=="Succeeded" and .status.operationState.startedAt>=$t'
+}
 
 # Give up the fields that "make deploy" owned. An object without fields is applied
 # in the old name: what Argo CD also owns stays, and what only bootstrap had set and
 # Git does not contain is removed.
-release_bootstrap_fields() {
-  local kind ns name object args n=0 list
-  list=$(managed_objects)
-  [[ -n $list ]] || die "Argo CD reports no managed objects"
-  while read -r kind ns name <&3; do
-    args=(); [[ $ns == - ]] || args=(-n "$ns")
-    object=$(kc "${args[@]}" get "${kind%.}" "$name" --show-managed-fields -o json)
-    has_manager kyrn-bootstrap <<<"$object" || continue
-    has_manager argocd-controller <<<"$object" || die "Argo CD does not own any field of $kind $name"
-    jq '{apiVersion, kind, metadata: (.metadata | {name} + (if .namespace then {namespace} else {} end))}' <<<"$object" | kapply -
-    n=$((n + 1))
-  done 3<<<"$list"
-  log "ok    bootstrap released $n object(s) to Argo CD"
+release_object() {
+  local object; object=$(cat)
+  has_manager kyrn-bootstrap <<<"$object" || return 0
+  has_manager argocd-controller <<<"$object" || { log "Argo CD does not own any field of $1 $2/$3"; return 1; }
+  jq '{apiVersion, kind, metadata: (.metadata | {name} + (if .namespace then {namespace} else {} end))}' <<<"$object" | kapply -
+  echo "$1 $2/$3"
 }
+release_bootstrap_fields() {
+  local released left
+  claim_objects
+  released=$(with_managers release_object)
+  left=$(bootstrap_leftovers)
+  [[ -z $left ]] || die "bootstrap still owns fields of: $(paste -sd, <<<"$left")"
+  log "ok    bootstrap released $(sed '/^$/d' <<<"$released" | wc -l) object(s) to Argo CD"
+}
+bootstrap_leftovers() { with_managers leftover; }
 # The Sealed Secrets controller writes a Secret without claiming equal values, so an
 # empty apply would delete them. Only the entry of the old manager is removed.
 release_secret_fields() {
@@ -174,14 +206,6 @@ release_secret_fields() {
     [[ -z $index ]] || jq -c --argjson i "$index" '[{op:"test",path:"/metadata/resourceVersion",value:.metadata.resourceVersion},{op:"remove",path:"/metadata/managedFields/\($i)"}]' <<<"$object" |
       kc -n "${s%/*}" patch secret "${s#*/}" --type=json --patch-file=/dev/stdin >/dev/null
   done
-}
-bootstrap_leftovers() {  # objects of the Applications in which bootstrap still owns a field
-  local kind ns name args list
-  list=$(managed_objects); [[ -n $list ]] || return 1
-  while read -r kind ns name <&3; do
-    args=(); [[ $ns == - ]] || args=(-n "$ns")
-    ! kc "${args[@]}" get "${kind%.}" "$name" --show-managed-fields -o json | has_manager kyrn-bootstrap || echo "$kind $ns/$name"
-  done 3<<<"$list"
 }
 # The migration Job of the last "make deploy" is not in Git. It has finished.
 remove_bootstrap_migration() {

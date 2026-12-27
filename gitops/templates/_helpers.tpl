@@ -49,7 +49,7 @@ annotations: {argocd.argoproj.io/sync-wave: {{ .wave | quote }}}
 {{- define "gitops.sync" -}}
 syncPolicy:
   automated: {prune: {{ .prune }}, selfHeal: true}
-  syncOptions: [ServerSideApply=true, ApplyOutOfSyncOnly=true]
+  syncOptions: [ServerSideApply=true]
   retry: {limit: 10, backoff: {duration: 10s, factor: 2, maxDuration: 1m}}
 revisionHistoryLimit: 3
 {{- end }}
