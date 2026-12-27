@@ -45,7 +45,7 @@ fingerprints() {  # of the passwords, never the values
 }
 live() (view_instance; for s in "${SEALED_SECRETS[@]}"; do kc -n "${s%/*}" get secret "${s#*/}" -o json | secret_data; done | sha256sum)
 
-check G10 "with another key the sealed secrets of the lost instance stay closed" closed
+check G10 "with another key the sealed secrets of the lost instance stay closed" quietly "$OUT/closed.log" closed
 check G10 "make gitops with the key succeeds on the empty foundation" quietly "$OUT/gitops.log" env RECOVERY="$LOST" "$KYRN_ROOT/bootstrap/gitops.sh"
 check G10 "the cluster holds the passwords of the lost instance" yields "$(fingerprints "$LOST")" live
 again() { refuses "RECOVERY applies only to an instance without a database" env RECOVERY="$LOST" "$KYRN_ROOT/bootstrap/gitops.sh"; }
