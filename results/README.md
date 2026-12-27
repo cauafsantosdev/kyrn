@@ -101,6 +101,7 @@ make test
 experiments/foundation-cycles.sh full 3
 experiments/integration.sh full
 experiments/reproduce.sh full
+INSTANCE=<fresh instance> experiments/restore.sh <recovery directory>
 experiments/consolidate.sh ~/.local/state/kyrn/evidence   # totals per gate; fails on a failed run or another revision
 ```
 
