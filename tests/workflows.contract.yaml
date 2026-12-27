@@ -1,5 +1,5 @@
 # What the jobs in .github/workflows must run, compared literally by tests/workflows.sh.
-# A change of a command, its variables, the matrix or the called workflow needs the
+# A change of a command, its variables, the matrix, the outputs or the called workflow needs the
 # same change here, so that it is visible in review. Steps that only call an action
 # are checked by the rules in workflows.sh.
 checks.yaml:
@@ -34,6 +34,11 @@ publish.yaml:
   checks:
     uses: ./.github/workflows/checks.yaml
   build:
+    outputs:
+      digest: ${{ steps.candidate.outputs.digest }}
+      tag: ${{ steps.candidate.outputs.tag }}
+      image: ${{ steps.candidate.outputs.image }}
+      sbom: ${{ steps.candidate.outputs.sbom }}
     commands:
       - run: |
           scripts/build-candidate.sh dist
@@ -45,6 +50,8 @@ publish.yaml:
             echo "sbom=$(sha256sum < dist/sbom.spdx.json | cut -d' ' -f1)"
           } >> "$GITHUB_OUTPUT"
   publish:
+    outputs:
+      digest: ${{ steps.publish.outputs.digest }}
     commands:
       - env:
           REGISTRY_TOKEN: ${{ github.token }}

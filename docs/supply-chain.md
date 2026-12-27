@@ -8,7 +8,7 @@
 | `publish.yaml` | push to `main` | only the job `publish`: write packages, request an identity token | the same tests, then build, scan, publish, sign, attest, verify |
 | `checks.yaml` | called by both | read the repository | the test groups |
 
-Pull requests from forks run the same `ci.yaml`. `pull_request_target` is not used. Actions are pinned by commit, tools by checksum in [versions.env](../versions.env). `tests/workflows.sh` checks these rules, and altered copies prove that a violation is found. The commands, variables and test matrix of the jobs must also match [workflows.contract.yaml](../tests/workflows.contract.yaml) literally, so a change to them has to be made in both places.
+Pull requests from forks run the same `ci.yaml`. `pull_request_target` is not used. Actions are pinned by commit, tools by checksum in [versions.env](../versions.env). `tests/workflows.sh` checks these rules, and altered copies prove that a violation is found. The commands, variables, outputs and test matrix of the jobs must also match [workflows.contract.yaml](../tests/workflows.contract.yaml) literally, so a change to them has to be made in both places.
 
 ## From source to signed digest
 

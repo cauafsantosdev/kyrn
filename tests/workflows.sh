@@ -32,6 +32,7 @@ RULES='
     (if $f=="publish.yaml" and (($w.jobs.publish.needs//[]|sort)!=["build","checks"] or $w.jobs.publish.if!="github.ref == '"'"'refs/heads/main'"'"'" or $w.jobs.verify.needs!="publish")
       then "publishing does not depend on tests, scan and main" else empty end),
     (if $f=="publish.yaml" and $on.push!={"branches":["main"]} then "publishing is not limited to main" else empty end),
+    (if $f!="publish.yaml" and ([$on[]|select(.!=null)]|length)>0 then "the trigger has a filter or an input" else empty end),
     (if ($w.permissions|type)!="object" or (($w.permissions|del(.contents))!={}) or (($w.permissions.contents//"read")!="read") then "workflow permissions are not read-only" else empty end),
     ($w|unexpected(["name","on","true","permissions","concurrency","jobs"])),
     (if ($w.jobs|keys)!=($agreed|keys) then "the jobs are not the agreed ones: \($w.jobs|keys|join(","))" else empty end),
@@ -42,6 +43,7 @@ RULES='
       ([$job.container//empty|if type=="object" then unexpected(["image"]),"image \(.image)" else "image \(.)" end]+[$job.services//{}|.[]|"image \(.image)"]|.[]
         |select(test("^image [^@\\s]+@sha256:[0-9a-f]{64}$")|not)|"job \($j): container is not pinned by digest: \(.)"),
       (if $job.uses!=$agreed[$j].uses then "job \($j): not the agreed workflow" else empty end),
+      (if $job.outputs!=$agreed[$j].outputs then "job \($j): not the agreed outputs" else empty end),
       (if $job.strategy!=$agreed[$j].strategy then "job \($j): not the agreed matrix" else empty end),
       ([$job.steps[]?|select(has("run"))|lines] as $have|[$agreed[$j].commands[]?|lines] as $want
         |if $have!=$want then "job \($j): not the agreed commands: \(($have-$want)[0]//"one is missing"|tojson)" else empty end),
@@ -138,6 +140,8 @@ check C2 "rejects a test group left out" mutated checks.yaml "job test: not the 
 check C2 "rejects another shell for all commands" mutated checks.yaml "unexpected key defaults" 's/^(jobs:\n)/defaults:\n  run:\n    shell: "true {0}"\n$1/m'
 check C2 "rejects another shell for a step" mutated checks.yaml "unexpected key shell in a step" "s/($AT_TEST)/\$1        shell: \"true {0}\"\n/"
 check C2 "rejects testing other sources" mutated checks.yaml "checkout of something else" 's/(persist-credentials: false\n)/$1          ref: main\n/'
+check C2 "rejects a filter that skips the tests" mutated ci.yaml "the trigger has a filter" 's/pull_request:\n/pull_request:\n    paths-ignore: ["**"]\n/'
+check C7 "rejects another digest handed to the next job" mutated publish.yaml "job publish: not the agreed outputs" 's/digest: \$\{\{ steps\.publish.*/digest: sha256:0/'
 check C2 "rejects a build without the scan" mutated publish.yaml "job build: not the agreed commands" 's/ +scripts\/scan-image\.sh dist\n//'
 
 extra() {
