@@ -1,0 +1,87 @@
+# Argo CD without single sign-on, notifications, ApplicationSets and hooks. The user
+# interface is reachable only through a port-forward.
+fullnameOverride: argocd
+global:
+  image:
+    repository: "@@IMAGE_ARGOCD_REGISTRY@@/@@IMAGE_ARGOCD_REPOSITORY@@"
+    tag: "@@IMAGE_ARGOCD_TAG@@"
+  networkPolicy:
+    create: true
+    defaultDenyIngress: true
+crds:
+  install: true
+  keep: true
+dex: {enabled: false}
+notifications: {enabled: false}
+applicationSet: {replicas: 0}
+commitServer: {enabled: false}
+redisSecretInit: {enabled: false}
+configs:
+  cm:
+    # Every sync acts as the service account of its project, never as the controller.
+    application.sync.impersonation.enabled: "true"
+    application.sync.impersonation.enforced: "true"
+    # Kinds that the controller may not list are not watched. Secrets are among them.
+    resource.respectRBAC: normal
+    # The waves of the root Application wait for the health of its children.
+    resource.customizations.health.argoproj.io_Application: |
+      hs = {status = "Progressing", message = ""}
+      if obj.status ~= nil and obj.status.health ~= nil then
+        hs.status = obj.status.health.status
+        if obj.status.health.message ~= nil then hs.message = obj.status.health.message end
+        if obj.status.sync == nil or obj.status.sync.status ~= "Synced" then hs.status = "Progressing" end
+      end
+      return hs
+    exec.enabled: "false"
+    admin.enabled: "true"
+    users.anonymous.enabled: "false"
+  params:
+    controller.diff.server.side: "true"
+    # Less work for the disk of the single control plane.
+    controller.status.processors: "5"
+    controller.operation.processors: "3"
+    reposerver.parallelism.limit: "2"
+controller:
+  replicas: 1
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 1Gi}
+  # The controller reads the kinds below and may act as three service accounts.
+  # Nothing else: see access.yaml for what those accounts may do.
+  clusterRoleRules:
+    enabled: true
+    rules:
+      - apiGroups: [""]
+        resources: [namespaces, nodes, pods, services, endpoints, configmaps, serviceaccounts, persistentvolumeclaims, persistentvolumes, events, replicationcontrollers, limitranges, resourcequotas]
+        verbs: [get, list, watch]
+      - apiGroups: [apps, batch, autoscaling, policy, networking.k8s.io, discovery.k8s.io, storage.k8s.io, rbac.authorization.k8s.io,
+          apiextensions.k8s.io, apiregistration.k8s.io, admissionregistration.k8s.io, coordination.k8s.io, scheduling.k8s.io,
+          gateway.networking.k8s.io, gateway.envoyproxy.io, policies.kyverno.io, argoproj.io]
+        resources: ["*"]
+        verbs: [get, list, watch]
+      - nonResourceURLs: ["*"]
+        verbs: [get]
+      - apiGroups: [""]
+        resources: [serviceaccounts]
+        resourceNames: [sync-root, sync-platform, sync-reference]
+        verbs: [impersonate]
+repoServer:
+  replicas: 1
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 768Mi}
+server:
+  replicas: 1
+  resources:
+    requests: {cpu: 20m, memory: 64Mi}
+    limits: {memory: 256Mi}
+  clusterRoleRules:
+    enabled: true
+    rules: []
+redis:
+  image:
+    repository: "@@IMAGE_REDIS_REGISTRY@@/@@IMAGE_REDIS_REPOSITORY@@"
+    tag: "@@IMAGE_REDIS_TAG@@"
+  resources:
+    requests: {cpu: 20m, memory: 32Mi}
+    limits: {memory: 128Mi}

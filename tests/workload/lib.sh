@@ -5,8 +5,27 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/../lib.sh"
 # shellcheck source=bootstrap/workload.sh
 source "$KYRN_ROOT/bootstrap/workload.sh"
 open_instance
-[[ $STACK == reference ]] || die "the reference workload is not deployed. Run: make deploy INSTANCE=$INSTANCE"
+[[ -n $STACK ]] || die "the reference workload is not deployed. Run: make deploy INSTANCE=$INSTANCE"
 reference_image
+if [[ $STACK == gitops ]]; then
+  # shellcheck source=scripts/supply.sh
+  source "$KYRN_ROOT/scripts/supply.sh"
+  # shellcheck source=bootstrap/platform.sh
+  source "$KYRN_ROOT/bootstrap/platform.sh"
+  load_identity "$KYRN_ROOT/policies/supply-chain/identity.env"
+  published_image
+  IMAGE_REFERENCE=$IMAGE_PUBLISHED
+fi
+# Argo CD would undo an injected fault. The pause is limited to one Application and
+# ends with resume_gitops, which also waits until Git and cluster agree again.
+pause_gitops() { [[ $STACK != gitops ]] || kc -n argocd annotate applications.argoproj.io "$1" argocd.argoproj.io/skip-reconcile=true --overwrite >/dev/null; }
+app_ready() { applications | jq -e --arg n "$1" 'any(.items[]; .metadata.name==$n and .status.sync.status=="Synced" and .status.health.status=="Healthy")'; }
+resume_gitops() {
+  [[ $STACK == gitops ]] || return 0
+  kc -n argocd annotate applications.argoproj.io "$1" argocd.argoproj.io/skip-reconcile- >/dev/null
+  refresh_applications "$1"; sleep 3
+  wait_for 300 "Application $1 agrees with Git again" app_ready "$1"
+}
 API_HOST=api.kyrn.localhost
 API=http://$API_HOST:$HTTP_PORT
 # Requests always enter through the published loopback port.
@@ -23,6 +42,15 @@ submit() {  # <key> <payload> -> "<status> <job id>"
 }
 fetch_result() { api_curl "$API/v1/jobs/$1/result" | jq -r '"\(.count) \(.min) \(.max) \(.sum)"'; }
 job_field() { api_curl "$API/v1/jobs/$1" | jq -r ".$2"; }
+job_done() { equals "$(job_field "$1" status)" succeeded; }
+works() {  # a job goes through API, database and worker
+  local n=$((RANDOM % 900 + 10)) code id
+  read -r code id < <(submit "release-$RANDOM$RANDOM" "$(payload "$n")")
+  equals "$code" 201 >/dev/null || return 1
+  eventually 30 job_done "$id" >/dev/null && equals "$(fetch_result "$id")" "$(expected "$n")"
+}
+# Generation and image of both Deployments: unchanged as long as nobody touches them.
+images() { kc -n kyrn-app get deployment api worker -o json | jq -r '[.items[]|"\(.metadata.name) \(.metadata.generation) \(.spec.template.spec.containers[0].image)"]|join(", ")'; }
 
 pod_of() {  # <namespace> <selector>: one running, non-terminating Pod
   kc -n "$1" get pods -l "$2" --field-selector status.phase=Running -o json |

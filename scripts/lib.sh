@@ -237,7 +237,7 @@ state_problem() {  # <associative array>
   [[ ${s[CREATED_AT]} =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$ ]] || { echo "has an invalid creation time"; return; }
   [[ ${s[NODE_IDS]} =~ ^([0-9a-f]{64}(,[0-9a-f]{64})*)?$ ]] || { echo "has invalid node IDs"; return; }
   [[ -z ${s[KUBE_SYSTEM_UID]} || ${s[KUBE_SYSTEM_UID]} =~ $UUID_RE ]] || { echo "has an invalid cluster UID"; return; }
-  [[ -z ${s[STACK]} || ${s[STACK]} == reference ]] || { echo "names an unknown stack"; return; }
+  [[ -z ${s[STACK]} || ${s[STACK]} == reference || ${s[STACK]} == gitops ]] || { echo "names an unknown stack"; return; }
   ids=$(tr ',' '\n' <<<"${s[NODE_IDS]}" | sort | uniq | sed '/^$/d' | wc -l)
   [[ -z ${s[NODE_IDS]} ]] || (($(tr -cd ',' <<<"${s[NODE_IDS]}" | wc -c) + 1 == ids)) || { echo "repeats a node ID"; return; }
   nodes=2; [[ ${s[PROFILE]} == lite ]] || nodes=3
@@ -481,6 +481,18 @@ render() {
 
 image_repo()   { local r=${1%@*}; printf '%s' "${r%:*}"; }
 image_digest() { printf '%s' "${1#*@}"; }
+
+# render_pinned <file> KEY=value...: like render, and @@NAME@@, @@NAME_REGISTRY@@,
+# @@NAME_REPOSITORY@@ and @@NAME_TAG@@ stand for the image NAME of versions.env.
+render_pinned() {
+  local file=$1 name ref path pairs=(); shift
+  while IFS='=' read -r name ref; do
+    [[ $name == IMAGE_* ]] || continue
+    path=$(image_repo "$ref")
+    pairs+=("$name=$ref" "${name}_REGISTRY=${path%%/*}" "${name}_REPOSITORY=${path#*/}" "${name}_TAG=${ref#"$path":}")
+  done < "$KYRN_ROOT/versions.env"
+  render "$file" "${pairs[@]}" "$@"
+}
 
 helm_template() {
   HELM_CACHE_HOME=$KYRN_CACHE/helm HELM_CONFIG_HOME=$KYRN_CACHE/helm HELM_DATA_HOME=$KYRN_CACHE/helm \

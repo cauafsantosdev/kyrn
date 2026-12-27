@@ -9,7 +9,7 @@ checks.yaml:
       matrix:
         include:
           - {name: static, groups: static workflows}
-          - {name: contracts, groups: charts controls deploy-order}
+          - {name: contracts, groups: charts controls deploy-order gitops}
           - {name: safety, groups: safety}
           - {name: application, groups: app}
           - {name: preflight, groups: preflight}

@@ -38,11 +38,12 @@ load_image_on_node() {
 }
 
 # load_images <newline-separated nodes> <ref...>
+# One import at a time. All nodes share one disk with etcd, which loses its leader
+# when a sync takes too long.
 load_images() {
-  local nodes=$1 node ref pids=(); shift
+  local nodes=$1 node ref; shift
   cache_images "$@" || die "image acquisition failed"
-  for node in $nodes; do
-    for ref in "$@"; do load_image_on_node "$node" "$ref" & pids+=($!); done
+  for ref in "$@"; do
+    for node in $nodes; do load_image_on_node "$node" "$ref" || die "image loading failed"; done
   done
-  wait_all "${pids[@]}" || die "image loading failed"
 }

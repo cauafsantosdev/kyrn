@@ -1,0 +1,81 @@
+# What Argo CD may deploy, from where and to where. Projects are applied by bootstrap
+# and not by Argo CD, so that a commit cannot extend its own rights.
+#   root       the Applications themselves, only in the namespace argocd
+#   platform   cluster-wide components; whoever can change them controls the cluster
+#   reference  the reference workload: two namespaces, listed kinds, no Secret, no RBAC
+#   default    nothing. It always exists and would otherwise allow everything.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata: {name: default, namespace: argocd}
+spec:
+  description: Locked. Every Application must name one of the other projects.
+  sourceRepos: []
+  destinations: []
+  clusterResourceWhitelist: []
+  namespaceResourceBlacklist: [{group: "*", kind: "*"}]
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata: {name: root, namespace: argocd}
+spec:
+  description: The list of Applications
+  sourceRepos: ["@@GIT_REPOSITORY@@"]
+  destinations: [{server: https://kubernetes.default.svc, namespace: argocd}]
+  destinationServiceAccounts:
+    - {server: https://kubernetes.default.svc, namespace: argocd, defaultServiceAccount: "argocd:sync-root"}
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist: [{group: argoproj.io, kind: Application}]
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata: {name: platform, namespace: argocd}
+spec:
+  description: Gateway, admission control and the default network policies
+  sourceRepos:
+    - "@@GIT_REPOSITORY@@"
+    - oci://docker.io/envoyproxy/gateway-crds-helm
+    - oci://docker.io/envoyproxy/gateway-helm
+    - oci://ghcr.io/kyverno/charts/kyverno
+  destinations:
+    - {server: https://kubernetes.default.svc, namespace: envoy-gateway-system}
+    - {server: https://kubernetes.default.svc, namespace: kyrn-gateway}
+    - {server: https://kubernetes.default.svc, namespace: kyverno}
+    - {server: https://kubernetes.default.svc, namespace: kyrn-app}
+    - {server: https://kubernetes.default.svc, namespace: kyrn-data}
+  destinationServiceAccounts:
+    - {server: https://kubernetes.default.svc, namespace: "*", defaultServiceAccount: "argocd:sync-platform"}
+  clusterResourceWhitelist:
+    - {group: apiextensions.k8s.io, kind: CustomResourceDefinition}
+    - {group: rbac.authorization.k8s.io, kind: ClusterRole}
+    - {group: rbac.authorization.k8s.io, kind: ClusterRoleBinding}
+    - {group: admissionregistration.k8s.io, kind: ValidatingAdmissionPolicy}
+    - {group: admissionregistration.k8s.io, kind: ValidatingAdmissionPolicyBinding}
+    - {group: gateway.networking.k8s.io, kind: GatewayClass}
+    - {group: policies.kyverno.io, kind: ImageValidatingPolicy}
+    - {group: policies.kyverno.io, kind: ValidatingPolicy}
+  namespaceResourceBlacklist:
+    - {group: "", kind: Secret}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata: {name: reference, namespace: argocd}
+spec:
+  description: The reference workload
+  sourceRepos: ["@@GIT_REPOSITORY@@"]
+  destinations:
+    - {server: https://kubernetes.default.svc, namespace: kyrn-app}
+    - {server: https://kubernetes.default.svc, namespace: kyrn-data}
+  destinationServiceAccounts:
+    - {server: https://kubernetes.default.svc, namespace: kyrn-app, defaultServiceAccount: "argocd:sync-reference"}
+    - {server: https://kubernetes.default.svc, namespace: kyrn-data, defaultServiceAccount: "argocd:sync-reference"}
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - {group: "", kind: ConfigMap}
+    - {group: "", kind: Service}
+    - {group: "", kind: ServiceAccount}
+    - {group: apps, kind: Deployment}
+    - {group: apps, kind: StatefulSet}
+    - {group: autoscaling, kind: HorizontalPodAutoscaler}
+    - {group: batch, kind: Job}
+    - {group: gateway.networking.k8s.io, kind: HTTPRoute}
+    - {group: networking.k8s.io, kind: NetworkPolicy}

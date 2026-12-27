@@ -8,7 +8,7 @@ profile_settings() {
     *) die "unknown profile '$1' (expected lite or full)" ;;
   esac
   # 15 GiB must stay free after a cluster and its images are created.
-  NEED_DISK_GIB=25
+  NEED_DISK_GIB=30
 }
 
 # The only place where these defaults are defined.

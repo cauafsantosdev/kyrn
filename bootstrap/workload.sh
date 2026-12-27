@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Idempotent installation of the gateway and the reference workload.
 # shellcheck disable=SC2154
+# shellcheck source=scripts/sealing.sh
+source "$KYRN_ROOT/scripts/sealing.sh"
 
 # Identity of the local build: every build input, including the pinned base
 # images. The same sources always yield the same tag. KYRN_BUILD_SALT makes the
@@ -90,7 +92,7 @@ database_exists() {
   local claim secret
   claim=$(kc -n kyrn-data get persistentvolumeclaim data-postgres-0 --ignore-not-found -o name)
   secret=$(kc -n kyrn-data get secret postgres-credentials --ignore-not-found -o name)
-  if [[ -n $claim || -n $secret || $STACK == reference ]]; then echo yes; else echo no; fi
+  if [[ -n $claim || -n $secret || -n $STACK ]]; then echo yes; else echo no; fi
 }
 
 # Both sides as sorted "<file> <base64>" lines, compared in memory only.
@@ -123,11 +125,7 @@ ensure_credentials() {
   fi
 }
 
-apply_secret() {  # <namespace> <name> <key=file>...
-  local ns=$1 name=$2 args=() pair; shift 2
-  for pair in "$@"; do args+=("--from-file=$pair"); done
-  kc -n "$ns" create secret generic "$name" "${args[@]}" --dry-run=client -o yaml | kapply -
-}
+apply_secret() { database_secret "$1" "$STATE_DIR/credentials" | kapply -; }  # <namespace/name>
 
 render_gateway_crds() {
   helm_template kyrn-crds "$KYRN_CACHE/manifests/gateway-crds-helm-$ENVOY_GATEWAY_VERSION.tgz" \
@@ -145,11 +143,11 @@ render_workload() {  # <output-directory>
   render_gateway_crds > "$out/50-gateway-crds.yaml"
   cp "$KYRN_ROOT/policies/namespaces.yaml" "$out/60-namespaces.yaml"
   cp "$KYRN_ROOT/policies/network/default-deny.yaml" "$out/61-default-deny.yaml"
-  render "$KYRN_ROOT/platform/gateway/controller-values.yaml" "IMAGE_ENVOY_GATEWAY=$IMAGE_ENVOY_GATEWAY" > "$values"
+  render_pinned "$KYRN_ROOT/gitops/components/envoy-gateway.yaml" > "$values"
   # The certificate Job is a self-deleting hook and is applied separately.
   helm_template eg "$KYRN_CACHE/manifests/gateway-helm-$ENVOY_GATEWAY_VERSION.tgz" -n envoy-gateway-system --skip-crds \
-    --set crds.enabled=false -f "$values" --no-hooks > "$out/70-gateway-controller.yaml"
-  render "$KYRN_ROOT/platform/gateway/gateway.yaml" "IMAGE_ENVOY=$IMAGE_ENVOY" "GATEWAY_NODEPORT=$GATEWAY_NODEPORT" > "$out/80-gateway.yaml"
+    -f "$values" --no-hooks > "$out/70-gateway-controller.yaml"
+  helm_template gateway "$KYRN_ROOT/platform/gateway" -n kyrn-gateway --set "envoyImage=$IMAGE_ENVOY,nodePort=$GATEWAY_NODEPORT" > "$out/80-gateway.yaml"
   # Separate files, because they are applied in separate steps.
   render_backend -s templates/network-policies.yaml > "$out/90-backend-policies.yaml"
   render_backend -s templates/postgres.yaml > "$out/91-postgres.yaml"
@@ -161,12 +159,12 @@ render_workload() {  # <output-directory>
 }
 
 ensure_gateway_certificates() {
-  local values name
+  local values
   kc -n envoy-gateway-system get secret envoy-gateway >/dev/null 2>&1 && return 0
   values=$(mktemp "$STATE_DIR/.values.XXXXXX")
-  render "$KYRN_ROOT/platform/gateway/controller-values.yaml" "IMAGE_ENVOY_GATEWAY=$IMAGE_ENVOY_GATEWAY" > "$values"
+  render_pinned "$KYRN_ROOT/gitops/components/envoy-gateway.yaml" > "$values"
   helm_template eg "$KYRN_CACHE/manifests/gateway-helm-$ENVOY_GATEWAY_VERSION.tgz" -n envoy-gateway-system --skip-crds \
-    --set crds.enabled=false -f "$values" -s templates/certgen-rbac.yaml -s templates/certgen.yaml | kapply -
+    -f "$values" -s templates/certgen-rbac.yaml -s templates/certgen.yaml | kapply -
   rm -f "$values"
   wait_for 120 "gateway certificates" kc -n envoy-gateway-system get secret envoy-gateway envoy
 }
@@ -242,7 +240,7 @@ run_migration() {  # <manifest>
 }
 
 install_workload() {
-  local out c=$STATE_DIR/credentials
+  local out secret
   ensure_credentials
   reference_image
   build_reference_image
@@ -259,11 +257,7 @@ install_workload() {
   ensure_gateway_certificates
   kapply "$out/70-gateway-controller.yaml"
 
-  apply_secret kyrn-data postgres-credentials "postgres-password=$c/postgres-password" "owner-password=$c/owner-password" \
-    "api-password=$c/api-password" "worker-password=$c/worker-password"
-  apply_secret kyrn-data migrate-database "password=$c/owner-password"
-  apply_secret kyrn-app api-database "password=$c/api-password"
-  apply_secret kyrn-app worker-database "password=$c/worker-password"
+  for secret in "${SEALED_SECRETS[@]}"; do apply_secret "$secret"; done
   rollout envoy-gateway-system deployment/envoy-gateway
   kapply "$out/80-gateway.yaml"
 

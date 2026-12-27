@@ -1,0 +1,19 @@
+# Keys are created, renewed and removed by scripts/rekey.sh only. A key that the
+# controller made on its own would be missing from the recovery copy.
+fullnameOverride: sealed-secrets
+image:
+  registry: "@@IMAGE_SEALED_SECRETS_REGISTRY@@"
+  repository: "@@IMAGE_SEALED_SECRETS_REPOSITORY@@"
+  tag: "@@IMAGE_SEALED_SECRETS_TAG@@"
+keyrenewperiod: "0"
+# The controller reads its keys only when it starts.
+podAnnotations: {kyrn.local/sealing-key: "@@KEY_ID@@"}
+resources:
+  requests: {cpu: 20m, memory: 32Mi}
+  limits: {memory: 128Mi}
+# Secrets are sealed with the certificate in the private state. Nobody needs to
+# reach the controller, so it neither has a proxy role nor accepts connections.
+rbac:
+  serviceProxier: {create: false, bind: false}
+networkPolicy:
+  enabled: true

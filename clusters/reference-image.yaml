@@ -1,0 +1,4 @@
+# The published reference image that Argo CD deploys. To promote a build, replace
+# the digest with the one that the publish workflow reported.
+repository: ghcr.io/cauafsantosdev/kyrn-reference
+digest: sha256:37088c361c4e12090a6c060f815ac96e9e207ccbfec79ca4eb382dcf6f29e242

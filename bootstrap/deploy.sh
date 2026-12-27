@@ -8,6 +8,7 @@ source "$KYRN_ROOT/scripts/images.sh"
 source "$KYRN_ROOT/bootstrap/workload.sh"
 START=$SECONDS
 open_instance
+[[ $STACK != gitops ]] || die "Argo CD manages the workload of instance '$INSTANCE'. Nothing was changed. Change Git instead, or run: make gitops INSTANCE=$INSTANCE"
 "$KYRN_ROOT/bootstrap/tools.sh"
 diagnose_on_failure
 install_workload

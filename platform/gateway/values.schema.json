@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["envoyImage", "nodePort"],
+  "properties": {
+    "global": {"type": "object"},
+    "envoyImage": {"type": "string", "pattern": "@sha256:[0-9a-f]{64}$"},
+    "nodePort": {"type": "integer", "minimum": 30000, "maximum": 32767}
+  }
+}

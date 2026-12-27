@@ -13,9 +13,11 @@ cleanup() {
   ((BLOCKED == 0)) || in_netns ip route del blackhole "$db_ip/32" || rc=1
   kc -n kyrn-data scale statefulset/postgres --replicas=1 >/dev/null || rc=1
   kc -n $APP set env deployment/worker KYRN_FAULT_PROCESS_DELAY- KYRN_WORKER_LEASE=15s >/dev/null || rc=1
+  resume_gitops reference || rc=1
   rm -rf "$W"; exit "$rc"
 }
 trap cleanup EXIT
+pause_gitops reference
 
 # Continuous external probe, see prober.sh. Its samples are part of the evidence.
 status_of() { curl -s --noproxy '*' --connect-timeout 2 -m 3 --resolve "$API_HOST:$HTTP_PORT:127.0.0.1" -o /dev/null -w '%{http_code}' "$1"; }

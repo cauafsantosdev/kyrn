@@ -23,12 +23,19 @@ mapfile -t scripts < <(scripts/source-files.sh | grep '\.sh$')
 check B2 "shell scripts pass shellcheck" "$KYRN_BIN/shellcheck" -x -S style "${scripts[@]}"
 lint() { HELM_CACHE_HOME=$OUT/h HELM_CONFIG_HOME=$OUT/h HELM_DATA_HOME=$OUT/h "$KYRN_BIN/helm" lint --strict --quiet --kube-version "$KUBERNETES_VERSION" "$@"; }
 check B2 "http-service chart lints" lint "$HTTP" --set route.enabled=false "${CI[@]}" --set route.enabled=false
+check B2 "gateway chart lints" lint platform/gateway --set "envoyImage=example.test/x@$D,nodePort=30080"
 check B2 "reference-backend chart lints" lint "$BACK" --set "image=example.test/x@$D,postgresImage=example.test/y@$D"
 
 mkdir "$OUT/m"
 ensure_metrics_tls; reference_image
 check B2 "foundation renders" render_foundation "$OUT/m"
 check B2 "workload renders" render_workload "$OUT/m"
+# shellcheck source=bootstrap/platform.sh
+source "$KYRN_ROOT/bootstrap/platform.sh"
+mkdir -m 700 "$OUT/sealing"; new_sealing_key "$OUT/sealing"
+# shellcheck disable=SC2034  # read by render_platform
+GIT_REPOSITORY=https://example.test/kyrn.git GIT_REVISION=main
+check B2 "GitOps platform renders" render_platform "$OUT/m"
 second() { helm_template second "$HTTP" -n second "${CI[@]}" "$@"; }
 second "${GWAPI[@]}" > "$OUT/m/95-second.yaml"
 
@@ -39,7 +46,7 @@ check B2 "the second service uses the pinned test image" second_image
 conform() {
   mkdir -p "$KYRN_CACHE/schemas"
   "$KYRN_BIN/kubeconform" -strict -summary -cache "$KYRN_CACHE/schemas" -kubernetes-version "${KUBERNETES_VERSION#v}" \
-    -skip CustomResourceDefinition,Gateway,GatewayClass,HTTPRoute,EnvoyProxy,BackendTrafficPolicy \
+    -skip CustomResourceDefinition,Application,AppProject,Gateway,GatewayClass,HTTPRoute,EnvoyProxy,BackendTrafficPolicy \
     -schema-location "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/$KUBE_SCHEMA_COMMIT/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/{{.ResourceKind}}{{.KindSuffix}}.json" "$@"
 }
 check B2 "rendered manifests match the Kubernetes schemas" conform "$OUT/m"

@@ -1,0 +1,110 @@
+{{- /*
+Waves: CRDs and network defaults, the two controllers, the admission policies, the
+gateway, the workload. Each wave waits until the Applications before it are healthy.
+No Application has a deletion finalizer: removing one leaves its objects in place.
+*/}}
+{{- $pins := include "gitops.pins" . | fromJson }}
+{{- $image := .Files.Get "reference-image.yaml" | fromYaml }}
+{{- $digest := regexFind "^sha256:[0-9a-f]{64}$" (default "" $image.digest) | required "clusters/reference-image.yaml needs a sha256 digest" }}
+{{- $repository := required "clusters/reference-image.yaml needs a repository" $image.repository }}
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata: {{- include "gitops.metadata" (dict "name" "gateway-crds" "wave" -5) | nindent 2 }}
+spec:
+  project: platform
+  source:
+    {{- include "gitops.chart" (dict "root" . "name" "CHART_GATEWAY_CRDS") | nindent 4 }}
+    helm:
+      releaseName: kyrn-crds
+      valuesObject:
+        crds: {gatewayAPI: {enabled: true, channel: standard}, envoyGateway: {enabled: true}}
+  destination: {server: https://kubernetes.default.svc, namespace: envoy-gateway-system}
+  {{- include "gitops.sync" (dict "prune" false) | nindent 2 }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata: {{- include "gitops.metadata" (dict "name" "network-defaults" "wave" -5) | nindent 2 }}
+spec:
+  project: platform
+  source:
+    {{- include "gitops.git" . | nindent 4 }}
+    path: policies/network
+  destination: {server: https://kubernetes.default.svc, namespace: kyrn-app}
+  {{- include "gitops.sync" (dict "prune" true) | nindent 2 }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata: {{- include "gitops.metadata" (dict "name" "envoy-gateway" "wave" -4) | nindent 2 }}
+spec:
+  project: platform
+  source:
+    {{- include "gitops.chart" (dict "root" . "name" "CHART_GATEWAY") | nindent 4 }}
+    helm:
+      releaseName: eg
+      skipCrds: true
+      skipTests: true
+      valuesObject: {{- include "gitops.component" (dict "root" . "name" "envoy-gateway") | nindent 8 }}
+  destination: {server: https://kubernetes.default.svc, namespace: envoy-gateway-system}
+  {{- include "gitops.sync" (dict "prune" true) | nindent 2 }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata: {{- include "gitops.metadata" (dict "name" "kyverno" "wave" -3) | nindent 2 }}
+spec:
+  project: platform
+  source:
+    {{- include "gitops.chart" (dict "root" . "name" "CHART_KYVERNO") | nindent 4 }}
+    helm:
+      releaseName: kyverno
+      skipTests: true
+      valuesObject: {{- include "gitops.component" (dict "root" . "name" "kyverno") | nindent 8 }}
+  destination: {server: https://kubernetes.default.svc, namespace: kyverno}
+  {{- include "gitops.sync" (dict "prune" false) | nindent 2 }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata: {{- include "gitops.metadata" (dict "name" "admission-policies" "wave" -2) | nindent 2 }}
+spec:
+  project: platform
+  source:
+    {{- include "gitops.git" . | nindent 4 }}
+    path: policies
+    helm: {releaseName: policies}
+  destination: {server: https://kubernetes.default.svc, namespace: kyverno}
+  {{- include "gitops.sync" (dict "prune" true) | nindent 2 }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata: {{- include "gitops.metadata" (dict "name" "gateway" "wave" -1) | nindent 2 }}
+spec:
+  project: platform
+  source:
+    {{- include "gitops.git" . | nindent 4 }}
+    path: platform/gateway
+    helm:
+      releaseName: gateway
+      valuesObject: {envoyImage: {{ $pins.IMAGE_ENVOY | quote }}, nodePort: {{ .Values.nodePort }}}
+  destination: {server: https://kubernetes.default.svc, namespace: kyrn-gateway}
+  {{- include "gitops.sync" (dict "prune" true) | nindent 2 }}
+---
+# One Application for the whole workload, because the order database, migration,
+# API and worker holds only inside one sync.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata: {{- include "gitops.metadata" (dict "name" "reference" "wave" 0) | nindent 2 }}
+spec:
+  project: reference
+  sources:
+    - {{- include "gitops.git" . | nindent 6 }}
+      path: charts/reference-backend
+      helm:
+        releaseName: reference
+        valuesObject: {image: "{{ $repository }}@{{ $digest }}", postgresImage: {{ $pins.IMAGE_POSTGRES | quote }}}
+    - {{- include "gitops.git" . | nindent 6 }}
+      path: charts/http-service
+      helm:
+        releaseName: api
+        valueFiles: [/clusters/reference-api.values.yaml]
+        valuesObject: {image: {repository: {{ $repository | quote }}, digest: {{ $digest | quote }}}}
+  destination: {server: https://kubernetes.default.svc, namespace: kyrn-app}
+  {{- include "gitops.sync" (dict "prune" true) | nindent 2 }}

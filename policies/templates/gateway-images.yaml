@@ -1,0 +1,26 @@
+# Third-party images are approved by digest, not by signature.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: kyrn-gateway-images
+  labels: {app.kubernetes.io/part-of: kyrn}
+spec:
+  validationActions: [Deny]
+  failurePolicy: Fail
+  evaluation: {background: {enabled: false}}
+  autogen: {podControllers: {controllers: []}}
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions: [{key: kubernetes.io/metadata.name, operator: In, values: [envoy-gateway-system]}]
+    resourceRules:
+      - {apiGroups: [""], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [pods, pods/ephemeralcontainers]}
+  variables:
+    - name: approved
+      expression: "{{ include "policies.approved" (dict "root" . "names" (list "IMAGE_ENVOY_GATEWAY" "IMAGE_ENVOY")) }}"
+    - name: used
+      expression: >-
+        (object.spec.containers + object.spec.?initContainers.orValue([])).map(c, c.image)
+        + object.spec.?ephemeralContainers.orValue([]).map(c, c.image)
+  validations:
+    - expression: variables.used.all(i, i in variables.approved)
+      message: the image is not in the list of approved digests

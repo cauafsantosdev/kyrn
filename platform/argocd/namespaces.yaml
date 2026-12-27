@@ -1,0 +1,25 @@
+# Namespaces of the GitOps layer. Namespaces, their Pod Security level and their
+# labels stay under bootstrap control, so that a change in Git cannot weaken them.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: argocd
+  labels:
+    app.kubernetes.io/part-of: kyrn
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: sealed-secrets
+  labels:
+    app.kubernetes.io/part-of: kyrn
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kyverno
+  labels:
+    app.kubernetes.io/part-of: kyrn
+    pod-security.kubernetes.io/enforce: restricted

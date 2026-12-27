@@ -5,7 +5,7 @@ MAKEFLAGS += --no-print-directory
 
 # Passed to the scripts only when set, so that a script can tell an explicit
 # choice from a default. Example: make up INSTANCE=dev PROFILE=full
-export INSTANCE PROFILE HTTP_PORT POD_CIDR SERVICE_CIDR CONFIRM OFFLINE_ID
+export INSTANCE PROFILE HTTP_PORT POD_CIDR SERVICE_CIDR CONFIRM OFFLINE_ID GITOPS_REVISION GITOPS_REPOSITORY RECOVERY
 
 .PHONY: help
 help: ## Show this help
@@ -24,6 +24,14 @@ up: ## Create the cluster foundation or reconcile an existing instance
 deploy: ## Build and deploy the gateway and the reference workload
 	@bootstrap/deploy.sh
 
+.PHONY: gitops
+gitops: ## Let Argo CD manage the instance (GITOPS_REVISION=main RECOVERY=<directory>)
+	@bootstrap/gitops.sh
+
+.PHONY: rekey
+rekey: ## Replace the key that opens the sealed secrets
+	@scripts/rekey.sh
+
 .PHONY: verify
 verify: ## Test the running instance and write evidence
 	@tests/verify.sh
@@ -38,7 +46,7 @@ repeat: ## Repeat the setup of a disposable instance and prove that nothing chan
 
 .PHONY: test
 test: ## Run static, safety and application tests (no cluster needed)
-	@tests/run.sh static workflows charts controls safety deploy-order supply app
+	@tests/run.sh static workflows charts controls safety deploy-order gitops supply app
 
 .PHONY: test-image
 test-image: ## Build and scan the image, and prove that a vulnerable one is refused

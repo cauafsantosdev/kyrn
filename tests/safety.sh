@@ -393,6 +393,14 @@ check A1 "M05 control: the disruptive plan needs its own mode" plan_is "workload
 check A1 "M05: the interrupting group cannot be selected as a normal group" refused "unknown group: workload/reliability" kyrn tests/verify.sh workload/reliability
 direct() { ready_instance; set_state STACK reference; refused "interrupts the workload" kyrn DISRUPTIVE=1 tests/workload/reliability.sh; }
 check A1 "M05: the interrupting group refuses to run without its argument" direct
+managed() { ready_instance; set_state STACK gitops; refused "Argo CD manages the workload of instance 'fx'. Nothing was changed" kyrn bootstrap/deploy.sh; }
+check A1 "make deploy refuses an instance that Argo CD manages" managed
+unmanaged() { ready_instance; set_state STACK reference; refused "does not use Sealed Secrets" kyrn scripts/rekey.sh; }
+check A1 "make rekey refuses an instance without Sealed Secrets" unmanaged
+GITOPS_PLAN=$SAFE_PLAN,gitops/projects,gitops/admission,gitops/drift
+check A1 "make verify adds the GitOps groups on such an instance" plan_is "$GITOPS_PLAN" tests/verify.sh --plan default gitops
+check A1 "make resilience replaces the release group on such an instance" plan_is \
+  "workload/e2e --replace-database,workload/reliability --interrupt,gitops/release --interrupt,gitops/failure --interrupt,gitops/rekey --interrupt" tests/verify.sh --plan disruptive gitops
 for g in gateway isolation e2e reliability release; do cp "$SRC/tests/foundation/network.sh" "$SRC/tests/workload/$g.sh"; done
 executed() {  # <expected groups> <make target> [NAME=value...]
   ready_instance; set_state STACK reference
