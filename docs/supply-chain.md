@@ -8,7 +8,7 @@
 | `publish.yaml` | push to `main` | only the job `publish`: write packages, request an identity token | the same tests, then build, scan, publish, sign, attest, verify |
 | `checks.yaml` | called by both | read the repository | the test groups |
 
-Pull requests from forks run the same `ci.yaml`. `pull_request_target` is not used. Actions are pinned by commit, tools by checksum in [versions.env](../versions.env). `tests/workflows.sh` checks these rules, and altered copies prove that a violation is found.
+Pull requests from forks run the same `ci.yaml`. `pull_request_target` is not used. Actions are pinned by commit, tools by checksum in [versions.env](../versions.env). `tests/workflows.sh` checks these rules, and altered copies prove that a violation is found. The commands, variables and test matrix of the jobs must also match [workflows.contract.yaml](../tests/workflows.contract.yaml) literally, so a change to them has to be made in both places.
 
 ## From source to signed digest
 
@@ -46,7 +46,13 @@ Images are scanned when they are published, not afterwards. Findings that become
 
 1. Change `REPOSITORY` and `IMAGE` in `identity.env` to your names. `IMAGE` must be in lower case.
 2. Enable Actions in the fork and push to `main`.
-3. Make the package public in its settings on GitHub, or log in before verifying. A new package is private.
+3. Check who can read the package. Do not assume it: GitHub documents a new package as private, but the package of this repository was public from its first publication, without any change of settings. The check needs no login and must not use one that you have:
+
+   ```bash
+   DOCKER_CONFIG=$(mktemp -d) scripts/verify-image.sh <IMAGE>@sha256:<digest>
+   ```
+
+   Status 0 means that everybody can read and verify the image. An error that says `DENIED` or `UNAUTHORIZED` means that the package is not public. If the answer is not what you want, change the visibility in the settings of the package. GitHub does not allow making a public package private again.
 
 Until step 1 is done, `publish` stops before it contacts the registry. After it, the fork trusts only its own images. The tests cover this with changed identity files. It has not been tried with a real fork.
 
