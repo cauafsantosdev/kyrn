@@ -77,7 +77,7 @@ The correlation in time is strong and disk contention explains it, but no contro
 
 ## GitOps, admission and sealed secrets
 
-Measured on 2026-12-27 on the same machine with the development revisions of the GitOps layer, on ordinary disk storage. Two instances were created one after the other and removed: `full` from a working copy, first with `make deploy` and then handed over, and `lite` from an anonymous clone with an empty download cache. Another project used the machine at the same time.
+Measured on 2026-12-27 on the same machine with the development revisions of the GitOps layer, on ordinary disk storage. Two instances were created one after the other and removed, a third one later for the handover: `full` from a working copy, first with `make deploy` and then handed over, and `lite` from an anonymous clone with an empty download cache. Another project used the machine at the same time.
 
 | | full, handed over | lite, clean installation |
 |---|---|---|
@@ -89,7 +89,7 @@ Measured on 2026-12-27 on the same machine with the development revisions of the
 | Peak node memory | 4.3 GiB | 4.7 GiB |
 | Peak Docker disk growth, with that of the other project | 19.5 GiB | 9.4 GiB |
 
-**Handover.** 43 recorded objects kept their identity, among them volume, database, Services, Gateway and CRDs. The database records were identical, and all 381 external requests during the first `make gitops` succeeded. That first run took 192 s and stopped with an error in its last step, when Argo CD already managed everything. After a correction the last step was repeated on the same instance. The corrected command has not been timed on a handover from start to end. A second full synchronization changed none of 96 objects.
+**Handover.** `experiments/handover.sh lite` on a third instance: one run of `make gitops` took 158 s after `make deploy`. All 322 external requests during it succeeded. 46 recorded objects kept their identity, among them volume, database, Services, Gateway and CRDs, and the 360 database records were identical. A second full synchronization changed none of 96 objects. On the `full` instance of the table the first run stopped with an error in its last step, when Argo CD already managed everything. After a correction the command was repeated there. Its 381 external requests succeeded as well.
 
 | Event | Observation |
 |---|---|
@@ -99,7 +99,7 @@ Measured on 2026-12-27 on the same machine with the development revisions of the
 | Migration fails under Argo CD | API and worker unchanged and usable, Application `Degraded` |
 | Sealing key replaced | Same passwords, no Pod replaced, old sealed file no longer opens |
 
-**Failed and invalidated runs.** Before the results above, two runs of `make verify` and one of `make resilience` failed because of defects in the tests: groups that disturbed each other, a wrong container name, a wrong expected reason, and an outage of Kyverno that was none, because the API server kept its open connections. Another run of `make resilience` was invalidated: other tests started in parallel, the 99th percentile of WAL flushes of etcd reached 4 s, and scheduler and controller manager restarted once. Repeated alone, the same run passed with at most 0.13 s and no restart. etcd itself lost no leader in either instance.
+**Failed and invalidated runs.** Before the results above, two runs of `make verify` and one of `make resilience` failed because of defects in the tests: groups that disturbed each other, a wrong container name, a wrong expected reason, and an outage of Kyverno that was none, because the API server kept its open connections. Another run of `make resilience` was invalidated: other tests started in parallel, the 99th percentile of WAL flushes of etcd reached 4 s, and scheduler and controller manager restarted once. Repeated alone, the same run passed with at most 0.13 s and no restart. etcd itself lost no leader in any of the three instances.
 
 ## Test sensitivity
 
