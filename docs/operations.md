@@ -56,11 +56,16 @@ The first start downloads about 1 GB. Later starts reuse `.cache/` and the node 
 | `checksum mismatch` | The download differs from the pinned artifact. Do not bypass it. Retry once, then check the network path and the upstream release. |
 | API returns 503 | No API Pod is ready, usually because PostgreSQL is not. Check `k get pods -n kyrn-data` and the API logs. |
 | API returns 404 without an `X-Kyrn-Version` header | The gateway has no route for that host or path. |
+| `Argo CD manages the workload` | `make deploy` does not apply to this instance any more. Change Git, or run `make gitops`. |
+| `differs between this checkout and revision` | The checkout and the revision that Argo CD reads must agree. Check out that revision, or push your commits. |
+| `make gitops` stops while Applications are not ready | It prints their messages. Argo CD already controls the instance and keeps trying. Correct the cause and run `make gitops` again. |
+| Pods refused with `failed calling webhook` or a registry error | Admission could not check the signature. See [admission](gitops.md#admission). |
+| `a key change was interrupted` | Run `make rekey` again. |
 | Pod `Pending` with a volume | The volume exists on another node. The Pod must run there. |
 | Controllers of an instance restart with `leader election lost` | The disk was too slow for etcd, for example while another instance was being created. They recover without help. Avoid creating instances while others matter. |
 | A connection times out | Usually a network policy. A closed port is refused instead. Check the labels on both sides. |
 
-**After a host restart** the node containers do not start by themselves, and Docker may assign them other addresses. Resuming such an instance is not supported. A stopped cluster cannot prove its identity, so removal needs one more explicit value, which `make down` prints: `make down INSTANCE=… CONFIRM=… OFFLINE_ID=<instance ID>`. It removes only the recorded containers. Then create the instance again. There is no backup yet, so treat all data as disposable.
+**After a host restart** the node containers do not start by themselves, and Docker may assign them other addresses. Resuming such an instance is not supported. A stopped cluster cannot prove its identity, so removal needs one more explicit value, which `make down` prints: `make down INSTANCE=… CONFIRM=… OFFLINE_ID=<instance ID>`. It removes only the recorded containers. Then create the instance again. There is no backup yet, so treat all data as disposable. The passwords of an instance under GitOps can be [recovered](gitops.md#rebuilding-an-instance), the data cannot.
 
 **Certificates.** Kubelet and metrics certificates last more than a year. If a kubelet requests a new one, `make up` checks and approves it.
 

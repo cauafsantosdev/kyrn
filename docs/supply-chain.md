@@ -28,7 +28,7 @@ scripts/verify-image.sh ghcr.io/cauafsantosdev/kyrn-reference@sha256:<digest>
 
 No login is needed for a public package. The status is 0 if the image is trusted, 3 if it is refused, and anything else if the check itself failed, for example because the registry is unreachable. A tag is refused, because it can change. There is no option to skip a part.
 
-The approved identity is in [identity.env](../policies/supply-chain/identity.env): exact issuer, repository, workflow and ref, without patterns. **The local cluster does not use published images yet.** `make deploy` still builds its own, and nothing in the cluster checks signatures.
+The approved identity is in [identity.env](../policies/supply-chain/identity.env): exact issuer, repository, workflow and ref, without patterns. Instances under [GitOps](gitops.md#admission) run the published image and check the same identity at admission. `make deploy` builds its own image, and nothing checks a signature there.
 
 ## Severity policy
 
@@ -55,6 +55,8 @@ Images are scanned when they are published, not afterwards. Findings that become
    The empty `config.json` matters: without that file, the tools fall back to a login of Podman.
 
    Status 0 means that everybody can read and verify the image. An error that says `DENIED` or `UNAUTHORIZED` means that the package is not public. If the answer is not what you want, change the visibility in the settings of the package. GitHub does not allow making a public package private again.
+
+4. To run your image under [GitOps](gitops.md), put your repository and digest into [clusters/reference-image.yaml](../clusters/reference-image.yaml). `make gitops` then follows the repository in `identity.env`, and admission accepts only your signature.
 
 Until step 1 is done, `publish` stops before it contacts the registry. After it, the fork trusts only its own images. The tests cover this with changed identity files. It has not been tried with a real fork.
 
