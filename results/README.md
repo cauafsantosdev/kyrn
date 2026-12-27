@@ -75,6 +75,32 @@ With one PostgreSQL Pod, any database interruption interrupts the API. Until rea
 
 The correlation in time is strong and disk contention explains it, but no controlled experiment has isolated the cause. No process was killed for lack of memory. The compressed swap of the host was in use, up to its full 4 GiB; available memory never fell below 12.7 GiB.
 
+## GitOps, admission and sealed secrets
+
+Measured on 2026-12-27 on the same machine with the development revisions of the GitOps layer, on ordinary disk storage. Two instances were created one after the other and removed: `full` from a working copy, first with `make deploy` and then handed over, and `lite` from an anonymous clone with an empty download cache. Another project used the machine at the same time.
+
+| | full, handed over | lite, clean installation |
+|---|---|---|
+| `make up` | 146 s | 165 s with all downloads |
+| `make gitops` | 192 s, see below | 264 s with all downloads, and passwords recovered from the sealing key |
+| `make gitops` again | 22 s | not measured |
+| `make verify` | 166 pass in 34 s | 164 pass, 1 skipped, in 39 s |
+| `make resilience` | 85 pass in 332 s | 85 pass in 386 s |
+| Peak node memory | 4.3 GiB | 4.7 GiB |
+| Peak Docker disk growth, with that of the other project | 19.5 GiB | 9.4 GiB |
+
+**Handover.** 43 recorded objects kept their identity, among them volume, database, Services, Gateway and CRDs. The database records were identical, and all 381 external requests during the first `make gitops` succeeded. That first run took 192 s and stopped with an error in its last step, when Argo CD already managed everything. After a correction the last step was repeated on the same instance. The corrected command has not been timed on a handover from start to end. A second full synchronization changed none of 96 objects.
+
+| Event | Observation |
+|---|---|
+| Field changed by hand | Restored after 0.5 to 13.3 s in five runs |
+| Kyverno hangs or its Pod is deleted | No unsigned Pod accepted. Running Pods kept serving. |
+| Kyverno scaled to zero | **Nothing is checked** until Argo CD has restored it, 39 s in each of three runs |
+| Migration fails under Argo CD | API and worker unchanged and usable, Application `Degraded` |
+| Sealing key replaced | Same passwords, no Pod replaced, old sealed file no longer opens |
+
+**Failed and invalidated runs.** Before the results above, two runs of `make verify` and one of `make resilience` failed because of defects in the tests: groups that disturbed each other, a wrong container name, a wrong expected reason, and an outage of Kyverno that was none, because the API server kept its open connections. Another run of `make resilience` was invalidated: other tests started in parallel, the 99th percentile of WAL flushes of etcd reached 4 s, and scheduler and controller manager restarted once. Repeated alone, the same run passed with at most 0.13 s and no restart. etcd itself lost no leader in either instance.
+
 ## Test sensitivity
 
 26 defects were inserted into copies of the same revision, one at a time. The suites rejected 24. The other two disabled one of several checks that cover the same case, and the remaining checks still refused it. The suites therefore do not notice the loss of one such check alone. Both cases were rejected once more was disabled:
@@ -101,6 +127,7 @@ make test
 experiments/foundation-cycles.sh full 3
 experiments/integration.sh full
 experiments/reproduce.sh full
+GITOPS_REVISION=<revision> experiments/handover.sh lite
 INSTANCE=<fresh instance> experiments/restore.sh <recovery directory>
 experiments/consolidate.sh ~/.local/state/kyrn/evidence   # totals per gate; fails on a failed run or another revision
 ```
