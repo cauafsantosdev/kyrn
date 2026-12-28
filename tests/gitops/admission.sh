@@ -8,7 +8,7 @@ trap 'rc=$?; kc delete namespace "$TNS" --wait=false >/dev/null 2>&1; for ns in 
 
 pod() {  # <name> <image> [jq program]
   jq -cn --arg n "admission-$RUN-$1" --arg i "$2" --arg run "$RUN" '{apiVersion:"v1",kind:"Pod",metadata:{name:$n,labels:{"kyrn.local/test":$run}},
-    spec:{automountServiceAccountToken:false,restartPolicy:"Never",securityContext:{runAsNonRoot:true,runAsUser:65532,seccompProfile:{type:"RuntimeDefault"}},
+    spec:{automountServiceAccountToken:false,restartPolicy:"Never",terminationGracePeriodSeconds:0,securityContext:{runAsNonRoot:true,runAsUser:65532,seccompProfile:{type:"RuntimeDefault"}},
       containers:[{name:"c",image:$i,securityContext:{allowPrivilegeEscalation:false,readOnlyRootFilesystem:true,capabilities:{drop:["ALL"]}}}]}}' | jq -c "${3:-.}"
 }
 # No dry run: an accepted Pod really exists and is removed at the end.
