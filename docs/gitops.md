@@ -79,13 +79,24 @@ Two barriers apply. The project refuses a source, target or kind. In addition ev
 | `envoy-gateway-system` | the two pinned digests of Envoy and Envoy Gateway |
 | all others | not checked |
 
-This covers the images of containers, init containers and ephemeral containers, and images that a Pod only mounts (`spec.volumes[].image`). Kyverno 1.20.0 does not look at the last kind by itself, so the policies name it. Kubernetes 1.37 always allows such volumes, and Pod Security does not refuse them.
+This covers the images of containers, init containers and ephemeral containers, and images that a Pod only mounts (`spec.volumes[].image`). Kyverno 1.20.0 did not look at the last kind by itself, so the policies name it and do not depend on the version. Kubernetes 1.37 always allows such volumes, and Pod Security does not refuse them.
 
 Pod Security is a separate barrier and refuses privileged Pods even with an approved image.
 
 **The check fails closed.** Verifying a signature needs the registry and the public keys of Sigstore. If Kyverno, GHCR or the network is not available, new Pods in these namespaces are refused. Running Pods continue. So after an outage without network, a crashed Pod is replaced only when the network is back, although its image is on the node.
 
-**One way to open it: scaling Kyverno to zero, or deleting its Deployment.** Kyverno then removes its own webhooks, and nothing is checked. A crash, a hang, a deleted Pod or `rollout restart` did not do this in the tests. They try a forbidden Pod every 250 ms and record every change of the webhook configurations. That is evidence from samples and not a guarantee for every moment. Only an administrator or a change to the platform part in Git can scale or delete the Deployment. Argo CD restores a change made by hand; in tests the check was missing for 39 s. While Argo CD is stopped or paused, it stays missing. Pods accepted in that time keep running.
+**One way to open it: scaling Kyverno to zero, or deleting its Deployment.** Kyverno then removes its own webhooks, and nothing is checked. Only an administrator or a change to the platform part in Git can do that. Argo CD restores a change made by hand; in tests the check was missing for 37 to 53 s. While Argo CD is stopped or paused, it stays missing. Pods accepted in that time keep running.
+
+**A start of Kyverno was a second way, up to version 1.20.0.** The process answered requests before it had loaded its policies, and accepted everything for a moment, although its webhooks fail closed ([kyverno/kyverno#16281](https://github.com/kyverno/kyverno/issues/16281)). Version 1.20.1 loads them first. Kyrn uses **a release candidate** of it, because the release does not exist yet. A policy that cannot be compiled is still skipped at the start, and then nothing is checked against it.
+
+What the tests can show about this is limited:
+
+- During a hang, a crash, a deleted Pod and `rollout restart`, a forbidden Pod is tried every 250 ms, for each of the two policies in turn, so every 500 ms for one policy. A shorter opening can be missed.
+- Every change of the webhook configurations is recorded: rules, selectors, conditions, target and what happens on failure. An opening inside Kyverno does not appear there.
+- During the starts of Kyverno, both policies are asked without a pause, past the Service at the Pod itself. A few milliseconds between two answers remain unobserved.
+- No accepted Pod in a number of starts makes an opening rare, not impossible. With none in 60 starts, up to 5 % of the starts could still have one (95 % confidence).
+
+The measurements are in [results](../results/README.md#later-corrections).
 
 `argocd`, `sealed-secrets` and `kyverno` are not checked on purpose: a broken policy could otherwise block the components that would repair it. Their images are pinned by digest.
 
