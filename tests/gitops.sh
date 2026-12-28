@@ -135,6 +135,42 @@ check C1 "the default project allows nothing and no project uses a wildcard" clo
 root_project() { equals "$(jq -c 'select(.metadata.name=="root").spec|[[.destinations[].namespace],.namespaceResourceWhitelist]' "$W/projects.json")" '[["argocd"],[{"group":"argoproj.io","kind":"Application"}]]'; }
 check C1 "the root project holds Applications only" root_project
 
+# --- the four Secrets at a handover -------------------------------------------------
+# Recorded objects stand for the cluster. A patch is applied by kubectl itself.
+mkdir "$W/secrets"
+recorded() {  # <manager...>: the four Secrets, with these entries in each
+  local s; for s in "${SEALED_SECRETS[@]}"; do
+    jq -n --arg s "$s" '{apiVersion:"v1",kind:"Secret",metadata:{namespace:($s|split("/")[0]),name:($s|split("/")[1]),resourceVersion:"7",
+      managedFields:[$ARGS.positional[]|{manager:.,operation:"Update"}]},data:{password:"U0VOVElORUw="}}' --args "$@" > "$W/secrets/${s/\//.}"
+  done
+}
+leftovers() (  # <function...>: with recorded Secrets in place of the cluster
+  # shellcheck disable=SC2329  # called by the functions under test
+  kc() {
+    local f="$W/secrets/$2.$5"
+    if [[ $3 == get ]]; then cat "$f"; else cat > "$W/patch"; offline_kubectl patch --local -f "$f" --type=json --patch-file="$W/patch" --show-managed-fields -o json > "$f.new" && mv "$f.new" "$f"; fi
+  }
+  "$@"
+)
+FOUR=$(printf 'Secret %s\n' "${SEALED_SECRETS[@]}")
+recorded kubectl-annotate kyrn-bootstrap controller
+check C1 "handover control: the old owner is found on all four Secrets" yields "$FOUR" leftovers secret_leftovers
+silent() { local out; out=$(leftovers secret_leftovers 2>&1); [[ -n $out && ! $out =~ SENTINEL|U0VOVElORUw|password ]] && echo "names only"; }
+check C1 "handover: the check shows no content of a Secret" silent
+recorded controller; jq '.metadata.managedFields+=[{manager:"kyrn-bootstrap",operation:"Apply"}]' "$W/secrets/kyrn-app.worker-database" > "$W/one"; mv "$W/one" "$W/secrets/kyrn-app.worker-database"
+check C1 "handover: a single Secret with the old owner is found" yields "Secret kyrn-app/worker-database" leftovers secret_leftovers
+recorded kyrn-bootstrap controller kyrn-bootstrap kubectl-annotate
+released() {
+  leftovers release_secret_fields || return 1
+  equals "$(jq -rs 'map([.metadata.managedFields[].manager]|join("+"))|unique|join(",") ' "$W"/secrets/*) $(jq -rs 'map(.data.password)|unique|join(",")' "$W"/secrets/* | base64 -d)" "controller+kubectl-annotate SENTINEL"
+}
+check C1 "handover: every entry of the old owner is removed, the others and the data stay" released
+check C1 "handover: then no Secret belongs to the old owner" yields "" leftovers secret_leftovers
+rm "$W/secrets/kyrn-app.api-database"
+missing_secret() { ! leftovers secret_leftovers >/dev/null 2>&1 && echo "an error, not a clean answer"; }
+check C1 "handover: a Secret that cannot be read is an error" missing_secret
+recorded; check C1 "handover: a Secret without any recorded owner is an error" refuses "no owner is recorded" leftovers secret_leftovers
+
 # --- pins -----------------------------------------------------------------------------------------
 all_pinned() {
   local out=$W/p bad images f a files=()

@@ -5,6 +5,8 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
 trap 'rc=$?; remove_test_apps; exit "$rc"' EXIT
 
 check C4 "every Application of the instance is synchronized and healthy" applications_ready
+check C4 "bootstrap owns no field of any object that Argo CD manages" yields "" bootstrap_leftovers
+check C4 "bootstrap owns no field of the four database Secrets" yields "" secret_leftovers
 FOREIGN=$(jq -cn '{repoURL:"https://github.com/argoproj/argocd-example-apps.git",targetRevision:"HEAD",path:"guestbook"}')
 test_app allowed reference kyrn-app "$(git_source tests/fixtures/gitops/allowed)"
 test_app repository reference kyrn-app "$FOREIGN"
