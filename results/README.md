@@ -94,12 +94,40 @@ Measured on 2026-12-27 on the same machine with the development revisions of the
 | Event | Observation |
 |---|---|
 | Field changed by hand | Restored after 0.5 to 13.3 s in five runs |
-| Kyverno hangs or its Pod is deleted | No unsigned Pod accepted. Running Pods kept serving. |
+| Kyverno hangs or its Pod is deleted | No unsigned Pod accepted in the attempts, which followed one another without a pause. Running Pods kept serving. |
 | Kyverno scaled to zero | **Nothing is checked** until Argo CD has restored it, 39 s in each of three runs |
 | Migration fails under Argo CD | API and worker unchanged and usable, Application `Degraded` |
 | Sealing key replaced | Same passwords, no Pod replaced, old sealed file no longer opens |
 
 **Failed and invalidated runs.** Before the results above, two runs of `make verify` and one of `make resilience` failed because of defects in the tests: groups that disturbed each other, a wrong container name, a wrong expected reason, and an outage of Kyverno that was none, because the API server kept its open connections. Another run of `make resilience` was invalidated: other tests started in parallel, the 99th percentile of WAL flushes of etcd reached 4 s, and scheduler and controller manager restarted once. Repeated alone, the same run passed with at most 0.13 s and no restart. etcd itself lost no leader in any of the three instances.
+
+### Later corrections
+
+Measured on 2026-12-28 with the revision after the results above, on ordinary disk storage: one `full` instance for the corrections, then two `lite` instances, one after the other, for the handover.
+
+**Images that a Pod only mounts were not verified.** With the policies of the results above, a Pod with an approved container and an unsigned image in `spec.volumes[].image` was accepted in `kyrn-app`, and the program from that image ran there. The same image as a container was denied. The cause: Kyverno 1.20.0 collects the images of containers, init containers and ephemeral containers only, and Pod Security of Kubernetes 1.37 allows such volumes. After the correction the same Pods were denied on the same instance, for the missing signature, another signer, a missing digest or a digest that is not listed. The published image, and the pinned ones, are still accepted as volumes.
+
+**Admission during disturbances.** A forbidden Pod was tried every 250 ms, against both policies in turn, while a watch recorded every change of the webhook configurations. These are samples of two runs, not a proof for every moment.
+
+| Disturbance | Attempts | Refused without a judgement | Denied by the policy | Accepted |
+|---|---|---|---|---|
+| Kyverno hangs | 137 / 137 | 83 / 83 | 54 / 54 | 0 / 0 |
+| Its process is killed | 53 / 107 | 24 / 78 | 29 / 29 | 0 / 0 |
+| Its Pod is deleted | 179 / 179 | 119 / 80 | 60 / 99 | 0 / 0 |
+| `rollout restart` | 163 / 184 | 0 / 1 | 163 / 183 | 0 / 0 |
+| Scaled to zero, the known limit | 163 / 168 | 0 / 6 | 43 / 38 | **120 / 124** |
+
+In the first four rows no webhook configuration changed. In the last one the watch saw them being deleted, so both observers can find an opening.
+
+**Handover of the four database Secrets.** Argo CD does not know them, so the earlier check for fields of the old owner did not include them. Now it does: before the handover bootstrap owned fields of all four, afterwards of none. They kept their identity and data, also after a second full synchronization. A Secret that bootstrap wrote again on purpose was noticed. `make gitops` took 186 s, and none of 379 external requests failed.
+
+**An invalidated handover.** The first of the two handovers lost 13 of 540 external requests within 8 s. One minute before, the disk of the host had stalled for about 40 s, with a 99th percentile of WAL flushes of up to 4 s. Scheduler, controller manager and the controller of Envoy Gateway lost their leader election and stopped. That controller came back only after another minute. Until then Envoy did not learn that Argo CD was replacing the API Pods. Another project on the same disk finished building an image a few seconds after the stall. This is a correlation, no experiment has isolated the cause. The run does not count. It does show a limit: a release that meets a stopped gateway controller can lose requests.
+
+**Failed runs.** Two runs of the new admission test, one new offline test and one run of `make repeat` failed because of defects in the tests, among them test Pods that were still ending when the next test started.
+
+**Disk latency.** On the `full` instance the 99th percentile of WAL flushes stayed at or below 0.26 s in every test run, without a restart of the control plane. It reached 4 s, with restarts, twice outside of them: during the installation, and when other tests ran on the machine while the instance was idle. In the handover that counts it reached 2 s, without a restart. etcd changed no leader on any of the instances.
+
+The fingerprint has another format since this revision. It covers the file mode and the target of a link, so it cannot be compared with the earlier ones.
 
 ## Test sensitivity
 
