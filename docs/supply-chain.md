@@ -8,7 +8,9 @@
 | `publish.yaml` | push to `main` | only the job `publish`: write packages, request an identity token | the same tests, then build, scan, publish, sign, attest, verify |
 | `checks.yaml` | called by both | read the repository | the test groups |
 
-Pull requests from forks run the same `ci.yaml`. `pull_request_target` is not used. Actions are pinned by commit, tools by checksum in [versions.env](../versions.env). `tests/workflows.sh` checks these rules, and altered copies prove that a violation is found. Every step of the jobs in its order, with the commit and inputs of each action, and the outputs and test matrix must also match [workflows.contract.yaml](../tests/workflows.contract.yaml) literally, so a change to them has to be made in both places. Containers and services are refused in every job.
+`ci.yaml` is also the only workflow that a pull request from a fork would start. `pull_request_target` is not used. No pull request from a fork has been received so far, so what GitHub does with one was not observed here. Two things are known, and they differ in kind: `ci.yaml` asks only for read access, which the tests check in the file and in every run of it, and the settings of this repository require approval before workflows of any external contributor run. That setting was read through the API of GitHub on 2026-12-28. It is not part of the sources, a fork does not inherit it, and no real case has shown its effect.
+
+Actions are pinned by commit, tools by checksum in [versions.env](../versions.env). `tests/workflows.sh` checks these rules, and altered copies prove that a violation is found. Every step of the jobs in its order, with the commit and inputs of each action, and the outputs and test matrix must also match [workflows.contract.yaml](../tests/workflows.contract.yaml) literally, so a change to them has to be made in both places. Containers and services are refused in every job.
 
 ## From source to signed digest
 
@@ -58,7 +60,7 @@ Images are scanned when they are published, not afterwards. Findings that become
 
 4. To run your image under [GitOps](gitops.md), put your repository and digest into [clusters/reference-image.yaml](../clusters/reference-image.yaml). `make gitops` then follows the repository in `identity.env`, and admission accepts only your signature.
 
-Until step 1 is done, `publish` stops before it contacts the registry. After it, the fork trusts only its own images. The tests cover this with changed identity files: publishing stops or continues, and admission with the identity of another publisher accepts its image and denies the one of Kyrn. It has not been tried with a real fork.
+Until step 1 is done, `publish` stops before it contacts the registry. After it, the fork trusts only its own images. The tests cover this with changed identity files: publishing stops or continues, and admission with the identity of another publisher accepts its image and denies the one of Kyrn. It has not been tried with a real fork, neither publishing from one nor a pull request that comes from one.
 
 ## Limits
 
