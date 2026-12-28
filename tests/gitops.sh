@@ -172,6 +172,10 @@ fork_identity() {
   equals "$(policies "$t" | sed -n 's/^ *subject: //p')" "https://github.com/Some-One/kyrn/$ID_WORKFLOW@$ID_REF"
 }
 check C2 "a fork changes the signer in identity.env alone" fork_identity
+# The policy as another publisher would have it. An image that this publisher signed
+# stands for the image of a fork.
+OTHER=https://github.com/aquasecurity/trivy/.github/workflows/reusable-release.yaml@refs/tags/v0.77.0
+jq -c --arg s "$OTHER" '.spec.attestors[].cosign.keyless.identities[].subject=$s' "$W/signature.yaml" > "$W/signature-other.yaml"
 broken_identity() { rm -rf "$W/t"; tree t >/dev/null; sed -i "$2" "$W/t/policies/supply-chain/identity.env"; refuses "$1" policies "$W/t"; }
 check C2 "an identity with a pattern is refused" broken_identity "REPOSITORY is missing or malformed" 's#^REPOSITORY=.*#REPOSITORY=.*/kyrn#'
 check C2 "an identity without a branch is refused" broken_identity "REF is missing or malformed" '/^REF=/d'
@@ -227,6 +231,8 @@ verdict "signature: the pinned PostgreSQL is accepted" signature accepted "" kyr
 wait_all "${parallel[@]}" || exit 1; parallel=()
 verdict "signature: an unsigned init container is denied" signature denied "image of an init container is not signed" kyrn-app "$IMAGE_PUBLISHED" "$IMAGE_UNSIGNED"
 verdict "signature: an unsigned ephemeral container is denied" signature denied "image of an ephemeral container is not signed" kyrn-app "$IMAGE_PUBLISHED" "" "$IMAGE_UNSIGNED"
+verdict "another publisher: its own image is accepted" signature-other accepted "" kyrn-app "$IMAGE_SIGNED_BUNDLE"
+verdict "another publisher: the image of Kyrn is denied" signature-other denied "no matching CertificateIdentity found" kyrn-app "$IMAGE_PUBLISHED"
 verdict "signature: other namespaces are not its business" signature ignored "" kyrn-test "$IMAGE_UNSIGNED"
 verdict "gateway: the pinned Envoy is accepted" gateway-images accepted "" envoy-gateway-system "$IMAGE_ENVOY"
 verdict "gateway: another image is denied" gateway-images denied "not in the list of approved digests" envoy-gateway-system "$IMAGE_ENVOY" "$IMAGE_UNSIGNED"

@@ -58,7 +58,7 @@ Images are scanned when they are published, not afterwards. Findings that become
 
 4. To run your image under [GitOps](gitops.md), put your repository and digest into [clusters/reference-image.yaml](../clusters/reference-image.yaml). `make gitops` then follows the repository in `identity.env`, and admission accepts only your signature.
 
-Until step 1 is done, `publish` stops before it contacts the registry. After it, the fork trusts only its own images. The tests cover this with changed identity files. It has not been tried with a real fork.
+Until step 1 is done, `publish` stops before it contacts the registry. After it, the fork trusts only its own images. The tests cover this with changed identity files: publishing stops or continues, and admission with the identity of another publisher accepts its image and denies the one of Kyrn. It has not been tried with a real fork.
 
 ## Limits
 
