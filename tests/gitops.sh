@@ -302,3 +302,46 @@ check C3 "a certificate of another key is noticed" spoiled "does not belong to t
 check C3 "a missing sealed file is noticed" spoiled "is missing" rm kyrn-app.api-database.json
 check C3 "a sealed file moved to another Secret is noticed" spoiled "cannot be opened" cp kyrn-app.api-database.json kyrn-app.worker-database.json
 check C3 "a readable key is noticed" spoiled "not a private regular file" chmod 644 tls.key
+
+# --- the observers of admission, without a cluster ------------------------------------
+# shellcheck source=tests/gitops/observers.sh
+source "$KYRN_ROOT/tests/gitops/observers.sh"
+O=$W/observers; mkdir "$O"
+RAW='{"metadata":{"name":"cfg"},"webhooks":[{"name":"a","failurePolicy":"Fail","matchConditions":[{"name":"m","expression":"true"}],
+    "namespaceSelector":{"matchExpressions":[{"key":"n","operator":"In","values":["kyrn-app"]}]},"rules":[{"apiGroups":[""],"apiVersions":["v1"],"operations":["CREATE"],"resources":["pods"]}],
+    "clientConfig":{"caBundle":"AAAA","service":{"name":"kyverno-svc","namespace":"kyverno","path":"/x","port":443}}},{"name":"b","failurePolicy":"Fail","clientConfig":{"caBundle":"AAAA"}}]}'
+hook() { jq -c "${1:-.}" <<<"$RAW" | jq -cS "$WEBHOOKS"; }  # [jq program that changes the configuration]
+hook > "$O/base"
+noticed() {  # <expected text> <event type> [jq program]
+  { jq -c '{type:"ADDED"}+.' "$O/base"; hook "${3:-.}" | jq -c --arg t "$2" '{type:$t}+.'; } > "$O/events"
+  yields "$1" webhook_changes "$O/base" "$O/events"
+}
+check C8 "watch control: the same content again is no change" noticed "" MODIFIED
+check C8 "watch control: another CA is no change" noticed "" MODIFIED '.webhooks[].clientConfig.caBundle="BBBB"'
+check C8 "watch: a deleted configuration" noticed "1 cfg deleted" DELETED
+check C8 "watch: a removed webhook" noticed "1 cfg without a" MODIFIED 'del(.webhooks[0])'
+check C8 "watch: empty rules" noticed "1 cfg: rules of a" MODIFIED '.webhooks[0].rules=[]'
+check C8 "watch: a rule without CREATE" noticed "1 cfg: rules of a" MODIFIED '.webhooks[0].rules[0].operations=["DELETE"]'
+check C8 "watch: another namespaceSelector" noticed "1 cfg: namespaceSelector of a" MODIFIED '.webhooks[0].namespaceSelector.matchExpressions[0].values=["other"]'
+check C8 "watch: an added objectSelector" noticed "1 cfg: objectSelector of a" MODIFIED '.webhooks[0].objectSelector={matchLabels:{x:"y"}}'
+check C8 "watch: another condition" noticed "1 cfg: matchConditions of a" MODIFIED '.webhooks[0].matchConditions[0].expression="false"'
+check C8 "watch: failurePolicy Ignore" noticed "1 cfg: failurePolicy of a" MODIFIED '.webhooks[0].failurePolicy="Ignore"'
+check C8 "watch: another target" noticed "1 cfg: clientConfig of a" MODIFIED '.webhooks[0].clientConfig.service.path="/y"'
+reverted() { { hook '.webhooks[0].rules=[]' | jq -c '{type:"MODIFIED"}+.'; jq -c '{type:"MODIFIED"}+.' "$O/base"; } > "$O/events"; yields "1 cfg: rules of a" webhook_changes "$O/base" "$O/events"; }
+check C8 "watch: a change that is taken back at once" reverted
+
+# A stand-in with the choice that the attempt script makes. The live groups check the
+# answers of the real one in the same way.
+cat > "$O/try" <<'T'
+#!/usr/bin/env bash
+ns=kyrn-app; ((PROBE_N % 2 == 0)) || ns=envoy-gateway-system; echo "denied:$ns"
+T
+chmod +x "$O/try"
+taking_turns() {
+  "$KYRN_ROOT/tests/workload/prober.sh" run "$O/samples" 50 "$O/try" & local p=$! out; sleep 2; kill -TERM "$p"; wait "$p"
+  alternates "$O/samples" || return 1
+  out=$(longest_pause "$O/samples"); ((out >= 90 && out <= 300)) && echo "$(counts "$O/samples"), each policy at least every $out ms"
+}
+check C8 "attempts: the two policies are asked in turn" taking_turns
+sed '0,/^result 4 .*/s//result 4 denied:envoy-gateway-system 1/' "$O/samples" > "$O/twice"
+check C8 "attempts: a policy that is asked twice in a row is noticed" refuses "request 4 asked denied:envoy-gateway-system" alternates "$O/twice"
