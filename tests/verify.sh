@@ -14,14 +14,21 @@ source "$KYRN_ROOT/scripts/images.sh"
 # shellcheck source=tests/evidence.sh
 source "$KYRN_ROOT/tests/evidence.sh"
 
-SAFE=(foundation/network foundation/storage foundation/metrics workload/gateway workload/isolation workload/e2e)
+SAFE=(foundation/network foundation/storage foundation/metrics workload/gateway workload/isolation workload/e2e
+  gitops/projects gitops/admission gitops/drift)
 plan() {  # <mode> <stack>
   local g
   case $1 in
-    default) for g in "${SAFE[@]}"; do [[ $g == workload/* && $2 != reference ]] || echo "$g"; done ;;
+    default)
+      for g in "${SAFE[@]}"; do
+        [[ $g == workload/* && -z $2 || $g == gitops/* && $2 != gitops ]] || echo "$g"
+      done ;;
     disruptive)
-      [[ $2 == reference ]] || die "the reference workload is not deployed"
-      printf '%s\n' "workload/e2e --replace-database" "workload/reliability --interrupt" "workload/release --interrupt" ;;
+      [[ -n $2 ]] || die "the reference workload is not deployed"
+      printf '%s\n' "workload/e2e --replace-database" "workload/reliability --interrupt"
+      # Under Argo CD a release is a commit, so a local build cannot be deployed.
+      if [[ $2 == gitops ]]; then printf '%s\n' "gitops/release --interrupt" "gitops/failure --interrupt" "gitops/rekey --interrupt"
+      else echo "workload/release --interrupt"; fi ;;
     repeat) echo repeatability ;;
     *) die "unknown mode: $1" ;;
   esac

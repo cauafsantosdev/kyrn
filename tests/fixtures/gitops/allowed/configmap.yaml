@@ -1,0 +1,4 @@
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: kyrn-test-allowed}
+data: {purpose: "positive control of tests/gitops/projects.sh"}

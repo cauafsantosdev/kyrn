@@ -8,8 +8,9 @@ This repository is under development. There is no tagged release yet. It current
 - **Workload**: Envoy Gateway, a Go API and worker, PostgreSQL, and default-deny network isolation. A reusable Helm chart describes further HTTP services through values alone. A second service has been rendered and validated against the API server, but not run.
 
 - **Supply chain**: every pull request is tested and scanned with read-only rights. A push to `main` publishes the scanned image to GHCR by digest, signed without a stored key and with an SBOM. See [supply chain](docs/supply-chain.md).
+- **GitOps**: Argo CD takes over an instance and runs the published image. Admission control accepts only images with the expected signature, and the database passwords are stored as Sealed Secrets. See [GitOps](docs/gitops.md).
 
-The local cluster still builds its own image and does not check signatures. GitOps, dashboards, progressive delivery and backups are not implemented.
+GitOps is a separate step. Without it, an instance runs a local build and checks no signatures. Dashboards, progressive delivery and backups are not implemented.
 
 ## Requirements
 
@@ -19,7 +20,7 @@ The local cluster still builds its own image and does not check signatures. GitO
 | Commands | bash 5+, make, docker with buildx, curl, jq, openssl 3.2+, tar, awk, sed, flock, ip, ss, realpath, sha256sum |
 | Free memory | 8 GiB for `lite`, 12 GiB for `full` |
 | Docker | Version 28 or later is recommended, because older versions can expose ports published on `127.0.0.1` to hosts on the same network. The daemon must run on this machine and be reached through a local socket. |
-| Free disk | 25 GiB on the filesystems of Docker and of this directory |
+| Free disk | 30 GiB on the filesystems of Docker and of this directory |
 | For the tests | Go 1.27+ with cgo and a C compiler (race detector), `pgrep` and `setsid` |
 
 `kubectl`, `kind`, `helm` and the other tools are downloaded into `.cache/` at pinned versions and verified by checksum. Nothing is installed system-wide.
@@ -32,6 +33,8 @@ make up         # cluster foundation, about 2 minutes
 make deploy     # gateway and reference workload, about 1.5 minutes
 make verify     # test the running instance
 ```
+
+To run the published image under Argo CD, use `make gitops` instead of `make deploy`, or after it. It needs access to GitHub and to the registries.
 
 Submit a job through the gateway:
 
@@ -60,12 +63,14 @@ make down CONFIRM=dev         # CONFIRM is required because the database holds d
 | `make doctor` | Reports every host problem at once. Changes nothing. |
 | `make up` | Creates an instance or reconciles an existing one. Safe to repeat. |
 | `make deploy` | Builds the local image and installs the workload. Safe to repeat. |
+| `make gitops` | Hands the instance to Argo CD, with or without a previous `make deploy`. Safe to repeat. See [GitOps](docs/gitops.md). |
+| `make rekey` | Replaces the key of the Sealed Secrets. |
 | `make verify` | Runs non-disruptive tests in parallel and records evidence. |
 | `make resilience` | Interrupts the database, API and worker on purpose, and tests slow, failing and repeated releases. It changes and restores the schema and the local credentials, so use it on disposable instances. Takes about 4.5 minutes. |
 | `make repeat` | Repeats the setup and proves that nothing changed. Injects and removes drift, so use it on disposable instances. |
 | `make recover-credentials` | Restores lost local database passwords from the cluster. See [operations](docs/operations.md#lost-database-credentials). |
 | `make diff` | Shows drift between the cluster and the desired state. `scripts/diff.sh` exits with 0 for no drift, 1 for drift and 2 if the comparison failed. |
-| `make test` | Lint, schema, chart, workflow, supply-chain, safety and application tests without a cluster. |
+| `make test` | Lint, schema, chart, workflow, supply-chain, GitOps, safety and application tests without a cluster. |
 | `make test-image` | Builds and scans the reference image and proves that a vulnerable one is refused. |
 | `make status`, `make down` | Show or remove one instance. |
 
@@ -76,12 +81,13 @@ Settings: `INSTANCE` (default `dev`), `PROFILE` (`full`: two workers, default; `
 - Your kubeconfig and current context are never used or changed. Some tests and experiments compute a checksum of `~/.kube/config` to check that it did not change. Each instance has its own kubeconfig and kubectl cache in `~/.local/state/kyrn`, readable only by your account.
 - Every change first proves ownership, while holding a lock on the instance: a random instance ID in private state must match the Docker network, the recorded node containers, the API endpoint with its certificate authority, and a marker inside the cluster. A matching name is not enough. Kyrn refuses to adopt or remove anything else.
 - The API server and the gateway are published on `127.0.0.1` only. The job API has no authentication, see the Docker version above.
-- Removal lists the claims that would be destroyed and requires `CONFIRM=<instance>`.
+- Removal lists the claims that would be destroyed and requires `CONFIRM=<instance>`. The recovery copy of the sealing key stays in `~/.local/state/kyrn/recovery`.
 
 ## Documentation
 
 - [Architecture and decisions](docs/architecture.md)
 - [Operations and troubleshooting](docs/operations.md)
+- [GitOps: Argo CD, admission and sealed secrets](docs/gitops.md)
 - [Deploying another HTTP service](docs/http-service.md)
 - [Security model and limits](docs/security.md)
 - [Supply chain: checks, publishing and verification](docs/supply-chain.md)

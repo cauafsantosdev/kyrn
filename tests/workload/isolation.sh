@@ -19,9 +19,15 @@ RUN=${TNS##*-}
 trap 'rc=$?; kc -n '$APP' delete pod "intruder-$RUN" --ignore-not-found --wait=false >/dev/null; kc -n '$DATA' delete pod "intruder-$RUN" "migrate-$RUN" --ignore-not-found --wait=false >/dev/null; kc delete namespace "$TNS" --wait=false >/dev/null; exit "$rc"' EXIT
 node=$(expected_workers | head -1) outside=$TNS
 test_pod outsider "$node" idle; test_pod listener "$node" server
-TNS=$APP test_pod "intruder-$RUN" "$node" idle
-TNS=$DATA test_pod "intruder-$RUN" "$node" idle
-TNS=$DATA test_pod "migrate-$RUN" "$node" server
+# Admission control accepts only approved images here, so these clients use PostgreSQL's.
+# shellcheck disable=SC2016  # Perl, not shell
+LISTEN='use IO::Socket::INET; my $s = IO::Socket::INET->new(LocalPort => 8080, Listen => 9, ReuseAddr => 1) or die; while (my $c = $s->accept) { close $c }'
+stand_in() { jq -cn --arg i "$IMAGE_POSTGRES" --argjson c "$1" '{containers:[{name:"main",image:$i,imagePullPolicy:"IfNotPresent",command:$c,
+  resources:{requests:{cpu:"10m",memory:"16Mi"},limits:{memory:"64Mi"}},securityContext:{allowPrivilegeEscalation:false,readOnlyRootFilesystem:true,capabilities:{drop:["ALL"]}}}]}'; }
+IDLE=$(stand_in '["sleep","infinity"]') SERVER=$(stand_in "$(jq -cn --arg p "$LISTEN" '["perl","-e",$p]')")
+TNS=$APP test_pod "intruder-$RUN" "$node" idle "$IDLE"
+TNS=$DATA test_pod "intruder-$RUN" "$node" idle "$IDLE"
+TNS=$DATA test_pod "migrate-$RUN" "$node" server "$SERVER"
 kc -n $DATA label pod "migrate-$RUN" app.kubernetes.io/name=migrate >/dev/null
 check B5 "test clients Ready outside" pods_ready outsider listener
 TNS=$APP check B5 "test client Ready in $APP" pods_ready "intruder-$RUN"
@@ -94,9 +100,9 @@ denied "database to API"                $DATA $pg "$api_ip" 8080
 settle
 
 # --- identities and privileges ------------------------------------------------
-distinct() {
+distinct() {  # without the disposable services of tests that run at the same time
   local s jobs
-  s=$(kc get pods -A -l app.kubernetes.io/part-of=kyrn -o json | jq -r '[.items[]|select(.metadata.namespace|test("^kyrn-(app|data)$"))|"\(.metadata.labels["app.kubernetes.io/name"])=\(.spec.serviceAccountName)"]|unique|join(" ")')
+  s=$(kc get pods -A -l app.kubernetes.io/part-of=kyrn -o json | jq -r '[.items[]|select(.metadata.namespace|test("^kyrn-(app|data)$"))|select(.metadata.labels["app.kubernetes.io/name"]|startswith("kyrn-test-")|not)|"\(.metadata.labels["app.kubernetes.io/name"])=\(.spec.serviceAccountName)"]|unique|join(" ")')
   # The Pod of a finished migration may be gone, so its Job is examined.
   jobs=$(kc -n $DATA get jobs -l app.kubernetes.io/name=migrate -o json | jq -r '[.items[].spec.template.spec|"\(.serviceAccountName) token=\(.automountServiceAccountToken)"]|unique|join(" ")')
   equals "${s/ migrate=migrate/}, migration as $jobs" "api=api postgres=postgres worker=worker, migration as migrate token=false"
@@ -146,13 +152,15 @@ no_permissions() {
   echo "4 service accounts denied 4 permissions each; administrator control allowed"
 }
 check B5 "service accounts have no API permissions" no_permissions
-admission() {  # <namespace>
+admission() {  # <namespace> <image that may run there>
   local pod='{"apiVersion":"v1","kind":"Pod","metadata":{"name":"psa"},"spec":{"securityContext":{"runAsNonRoot":true,"runAsUser":1000,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"c","image":"example.invalid/x","securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}' out
+  pod=$(jq -c --arg i "$2" '.spec.containers[0].image=$i' <<<"$pod")
   kc -n "$1" create --dry-run=server -f - <<<"$pod" >/dev/null || { echo "compliant Pod rejected"; return 1; }
   if out=$(jq '.spec.containers[0].securityContext={"privileged":true}' <<<"$pod" | kc -n "$1" create --dry-run=server -f - 2>&1); then echo "privileged Pod accepted"; return 1; fi
   grep -oE 'violates PodSecurity "restricted[^"]*"' <<<"$out"
 }
-for ns in $APP $DATA kyrn-gateway $EG; do check B5 "privileged Pod denied, compliant Pod accepted in $ns" admission "$ns"; done
+for ns in $APP $DATA kyrn-gateway; do check B5 "privileged Pod denied, compliant Pod accepted in $ns" admission "$ns" "$IMAGE_POSTGRES"; done
+check B5 "privileged Pod denied, compliant Pod accepted in $EG" admission "$EG" "$IMAGE_ENVOY"
 as_role() { kc -n $DATA exec $pg -- bash -c 'PGPASSWORD=$(cat "/run/secrets/kyrn/$1-password") psql -X -At -h 127.0.0.1 -U "kyrn_$1" -d kyrn -c "$2"' - "$1" "$2" 2>&1; }
 db_denied() { local o; if o=$(as_role "$1" "$2"); then echo "allowed: $o"; return 1; fi; grep -m1 -E 'permission denied|must be owner' <<<"$o"; }
 reads() { [[ $(as_role "$1" 'SELECT count(*) >= 0 FROM jobs') == t ]] && echo "SELECT allowed"; }
@@ -165,7 +173,8 @@ wrong_password() { local o; if o=$(kc -n $DATA exec $pg -- env PGPASSWORD=wrong 
 check B5 "wrong database password is rejected" wrong_password
 exact_image() {
   local want ids
-  want=$(docker save "$IMAGE_REFERENCE" | tar -xOf - manifest.json | jq -r '.[0].Config' | sed -E 's#.*/##; s#\.json$##')
+  if [[ $STACK == gitops ]]; then want=$("$KYRN_BIN/crane" manifest "$IMAGE_REFERENCE" | jq -er '.config.digest|ltrimstr("sha256:")')
+  else want=$(docker save "$IMAGE_REFERENCE" | tar -xOf - manifest.json | jq -r '.[0].Config' | sed -E 's#.*/##; s#\.json$##'); fi
   for n in $(expected_workers); do [[ $(node_image_id "$n") == "sha256:$want" ]] || { echo "$n has another image"; return 1; }; done
   ids=$(kc -n $APP get pods -l 'app.kubernetes.io/name in (api,worker)' -o json | jq -r '.items[].spec.containers[0].image' | sort -u)
   equals "$ids" "$IMAGE_REFERENCE" >/dev/null || return 1
@@ -176,4 +185,4 @@ exact_image() {
   done
   echo "sha256:$want on every worker and in the running containers"
 }
-check B5 "running containers use the exact local build" exact_image
+check B5 "running containers use the exact build" exact_image

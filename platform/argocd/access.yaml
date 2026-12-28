@@ -1,0 +1,76 @@
+# The service accounts that Argo CD impersonates while it synchronizes a project.
+# sync-platform installs CRDs, webhooks and cluster roles. That needs "escalate" and
+# "bind", so it is as powerful as an administrator. The separation protects the
+# cluster from the reference workload and from mistakes there, not from the platform.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: sync-root, namespace: argocd}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: sync-platform, namespace: argocd}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: sync-reference, namespace: argocd}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: sync-root, namespace: argocd}
+rules:
+  - {apiGroups: [argoproj.io], resources: [applications], verbs: [get, list, watch, create, update, patch, delete]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: sync-root, namespace: argocd}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: sync-root}
+subjects: [{kind: ServiceAccount, name: sync-root, namespace: argocd}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: kyrn-sync-platform}
+rules:
+  - {apiGroups: [apiextensions.k8s.io], resources: [customresourcedefinitions], verbs: [get, list, watch, create, update, patch, delete]}
+  - {apiGroups: [admissionregistration.k8s.io], resources: [validatingadmissionpolicies, validatingadmissionpolicybindings], verbs: [get, list, watch, create, update, patch, delete]}
+  - {apiGroups: [rbac.authorization.k8s.io], resources: [clusterroles, roles], verbs: [get, list, watch, create, update, patch, delete, escalate, bind]}
+  - {apiGroups: [rbac.authorization.k8s.io], resources: [clusterrolebindings, rolebindings], verbs: [get, list, watch, create, update, patch, delete]}
+  - {apiGroups: [""], resources: [services, serviceaccounts, configmaps], verbs: [get, list, watch, create, update, patch, delete]}
+  - {apiGroups: [apps], resources: [deployments], verbs: [get, list, watch, create, update, patch, delete]}
+  - {apiGroups: [batch], resources: [jobs], verbs: [get, list, watch, create, update, patch, delete]}
+  - {apiGroups: [policy], resources: [poddisruptionbudgets], verbs: [get, list, watch, create, update, patch, delete]}
+  - {apiGroups: [networking.k8s.io], resources: [networkpolicies], verbs: [get, list, watch, create, update, patch, delete]}
+  - {apiGroups: [gateway.networking.k8s.io], resources: [gateways, gatewayclasses], verbs: [get, list, watch, create, update, patch, delete]}
+  - {apiGroups: [gateway.envoyproxy.io], resources: [envoyproxies, backendtrafficpolicies], verbs: [get, list, watch, create, update, patch, delete]}
+  - {apiGroups: [policies.kyverno.io], resources: [imagevalidatingpolicies, validatingpolicies], verbs: [get, list, watch, create, update, patch, delete]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: kyrn-sync-platform}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: kyrn-sync-platform}
+subjects: [{kind: ServiceAccount, name: sync-platform, namespace: argocd}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: kyrn-sync-reference}
+rules:
+  - {apiGroups: [""], resources: [services, serviceaccounts, configmaps], verbs: [get, list, watch, create, update, patch, delete]}
+  - {apiGroups: [apps], resources: [deployments, statefulsets], verbs: [get, list, watch, create, update, patch, delete]}
+  - {apiGroups: [batch], resources: [jobs], verbs: [get, list, watch, create, update, patch, delete]}
+  - {apiGroups: [autoscaling], resources: [horizontalpodautoscalers], verbs: [get, list, watch, create, update, patch, delete]}
+  - {apiGroups: [networking.k8s.io], resources: [networkpolicies], verbs: [get, list, watch, create, update, patch, delete]}
+  - {apiGroups: [gateway.networking.k8s.io], resources: [httproutes], verbs: [get, list, watch, create, update, patch, delete]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: sync-reference, namespace: kyrn-app}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: kyrn-sync-reference}
+subjects: [{kind: ServiceAccount, name: sync-reference, namespace: argocd}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: sync-reference, namespace: kyrn-data}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: kyrn-sync-reference}
+subjects: [{kind: ServiceAccount, name: sync-reference, namespace: argocd}]

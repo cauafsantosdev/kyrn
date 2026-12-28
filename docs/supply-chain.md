@@ -8,7 +8,7 @@
 | `publish.yaml` | push to `main` | only the job `publish`: write packages, request an identity token | the same tests, then build, scan, publish, sign, attest, verify |
 | `checks.yaml` | called by both | read the repository | the test groups |
 
-Pull requests from forks run the same `ci.yaml`. `pull_request_target` is not used. Actions are pinned by commit, tools by checksum in [versions.env](../versions.env). `tests/workflows.sh` checks these rules, and altered copies prove that a violation is found. The commands, variables, outputs and test matrix of the jobs must also match [workflows.contract.yaml](../tests/workflows.contract.yaml) literally, so a change to them has to be made in both places.
+Pull requests from forks run the same `ci.yaml`. `pull_request_target` is not used. Actions are pinned by commit, tools by checksum in [versions.env](../versions.env). `tests/workflows.sh` checks these rules, and altered copies prove that a violation is found. Every step of the jobs in its order, with the commit and inputs of each action, and the outputs and test matrix must also match [workflows.contract.yaml](../tests/workflows.contract.yaml) literally, so a change to them has to be made in both places. Containers and services are refused in every job.
 
 ## From source to signed digest
 
@@ -28,7 +28,7 @@ scripts/verify-image.sh ghcr.io/cauafsantosdev/kyrn-reference@sha256:<digest>
 
 No login is needed for a public package. The status is 0 if the image is trusted, 3 if it is refused, and anything else if the check itself failed, for example because the registry is unreachable. A tag is refused, because it can change. There is no option to skip a part.
 
-The approved identity is in [identity.env](../policies/supply-chain/identity.env): exact issuer, repository, workflow and ref, without patterns. **The local cluster does not use published images yet.** `make deploy` still builds its own, and nothing in the cluster checks signatures.
+The approved identity is in [identity.env](../policies/supply-chain/identity.env): exact issuer, repository, workflow and ref, without patterns. Instances under [GitOps](gitops.md#admission) run the published image and check the same identity at admission. `make deploy` builds its own image, and nothing checks a signature there.
 
 ## Severity policy
 
@@ -49,17 +49,21 @@ Images are scanned when they are published, not afterwards. Findings that become
 3. Check who can read the package. Do not assume it: GitHub documents a new package as private, but the package of this repository was public from its first publication, without any change of settings. The check needs no login and must not use one that you have:
 
    ```bash
-   DOCKER_CONFIG=$(mktemp -d) scripts/verify-image.sh <IMAGE>@sha256:<digest>
+   (export DOCKER_CONFIG=$(mktemp -d); echo '{}' > "$DOCKER_CONFIG/config.json"; scripts/verify-image.sh <IMAGE>@sha256:<digest>)
    ```
+
+   The empty `config.json` matters: without that file, the tools fall back to a login of Podman.
 
    Status 0 means that everybody can read and verify the image. An error that says `DENIED` or `UNAUTHORIZED` means that the package is not public. If the answer is not what you want, change the visibility in the settings of the package. GitHub does not allow making a public package private again.
 
-Until step 1 is done, `publish` stops before it contacts the registry. After it, the fork trusts only its own images. The tests cover this with changed identity files. It has not been tried with a real fork.
+4. To run your image under [GitOps](gitops.md), put your repository and digest into [clusters/reference-image.yaml](../clusters/reference-image.yaml). `make gitops` then follows the repository in `identity.env`, and admission accepts only your signature.
+
+Until step 1 is done, `publish` stops before it contacts the registry. After it, the fork trusts only its own images. The tests cover this with changed identity files: publishing stops or continues, and admission with the identity of another publisher accepts its image and denies the one of Kyrn. It has not been tried with a real fork.
 
 ## Limits
 
 - The repository has one maintainer. Changes to `main` need a pull request with passing checks, but nobody else can approve them. The review of an exception is the maintainer's merge together with the recorded reason and expiry.
-- A pull request can change the tests and workflows that check it. Read changes in `.github/`, `policies/`, `scripts/` and `tests/` before merging.
+- A pull request can change the tests and workflows that check it. One line in `tests/run.sh` is enough to make every group pass, and no rule notices that. Read changes in `.github/`, `policies/`, `scripts/` and `tests/` before merging.
 - Anyone who can push a branch to this repository can add a workflow with write access, publish a package or move a tag. Such an image has another identity and is refused. This is why only the digest and the exact identity count, never a tag.
 - The build is not proven to be reproducible. Two builds of the same sources can have different digests.
 - A signature says who built an image and from which commit. It does not say that the image is free of defects.

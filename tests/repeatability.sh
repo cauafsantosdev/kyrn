@@ -25,7 +25,7 @@ fingerprint() {
 }
 # Every job, attempt and result, reduced to one digest.
 records() {
-  [[ $STACK == reference ]] || { echo none; return 0; }
+  [[ -n $STACK ]] || { echo none; return 0; }
   kc -n kyrn-data exec postgres-0 -c postgres -- psql -X -At -U postgres -d kyrn -c "SELECT * FROM jobs ORDER BY id" \
     -c "SELECT * FROM job_attempts ORDER BY job_id, attempt" -c "SELECT * FROM job_results ORDER BY job_id" | { tee >(wc -l >&2) | sha256sum; } 2>&1 | xargs
 }
@@ -33,12 +33,13 @@ BEFORE=$(fingerprint) SUM=$(payload) RECORDS=$(records)
 check A6 "live state matches the desired state" "$KYRN_ROOT/scripts/diff.sh"
 again() { local out; out=$("$KYRN_ROOT/bootstrap/up.sh" 2>&1) || { echo "$out"; return 1; }; tail -1 <<<"$out"; }
 check A6 "second setup succeeds" again
-redeploy() { local out; out=$("$KYRN_ROOT/bootstrap/deploy.sh" 2>&1) || { echo "$out"; return 1; }; tail -1 <<<"$out"; }
-[[ $STACK != reference ]] || check B7 "second deployment succeeds" redeploy
+DEPLOY=deploy; [[ $STACK != gitops ]] || DEPLOY=gitops
+redeploy() { local out; out=$("$KYRN_ROOT/bootstrap/$DEPLOY.sh" 2>&1) || { echo "$out"; return 1; }; tail -1 <<<"$out"; }
+[[ -z $STACK ]] || check B7 "second deployment succeeds" redeploy
 same() { local now; now=$(fingerprint); if ! diff <(echo "$BEFORE") <(echo "$now"); then return 1; fi; echo "$(wc -l <<<"$now") identities unchanged"; }
 check A6 "no replacement, duplicate or restart" same
 check A6 "claim contents unchanged" equals "$(payload)" "$SUM"
-[[ $STACK != reference ]] || check B7 "database records unchanged" equals "$(records)" "$RECORDS"
+[[ -z $STACK ]] || check B7 "database records unchanged" equals "$(records)" "$RECORDS"
 check A6 "no drift after the second setup" "$KYRN_ROOT/scripts/diff.sh"
 
 kc label storageclass kyrn-local kyrn.local/drift-control=x >/dev/null

@@ -29,15 +29,7 @@ deploy() { "$1/bootstrap/deploy.sh" > "$W/deploy.log" 2>&1; }
 deploys() { deploy "$1" || { tail -20 "$W/deploy.log"; return 1; }; tail -1 "$W/deploy.log"; }
 deploy_fails() { if deploy "$1"; then echo "the deployment succeeded"; return 1; fi; grep -m1 -o "$2" "$W/deploy.log" || { tail -20 "$W/deploy.log"; return 1; }; }
 serves() { equals "$(api_curl "$API/version" | jq -r .source)" "$1"; }
-images() { kc -n kyrn-app get deployment api worker -o json | jq -r '[.items[]|"\(.metadata.name) \(.metadata.generation) \(.spec.template.spec.containers[0].image)"]|join(", ")'; }
 versions() { equals "$(psql_admin 'SELECT string_agg(version::text, $$,$$ ORDER BY version) FROM schema_migrations')" "$1"; }
-job_done() { equals "$(job_field "$1" status)" succeeded; }
-works() {  # a job goes through API, database and worker
-  local n=$((RANDOM % 900 + 10)) code id
-  read -r code id < <(submit "release-$RANDOM$RANDOM" "$(payload "$n")")
-  equals "$code" 201 >/dev/null || return 1
-  eventually 30 job_done "$id" >/dev/null && equals "$(fetch_result "$id")" "$(expected "$n")"
-}
 check B3 "baseline: this release works" works
 START=$(images)
 

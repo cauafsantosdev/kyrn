@@ -1,0 +1,4 @@
+# Set by bootstrap in the root Application, see platform/argocd/root.yaml.
+repository: ""          # https URL of the Git repository that Argo CD reads
+revision: ""            # branch, tag or commit of that repository
+nodePort: 0             # NodePort of the gateway, published on 127.0.0.1

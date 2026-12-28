@@ -61,22 +61,38 @@ fetch "$CALICO_MANIFEST_URL" "$CALICO_MANIFEST_SHA256" "$KYRN_CACHE/manifests/ca
 fetch "$METRICS_SERVER_MANIFEST_URL" "$METRICS_SERVER_MANIFEST_SHA256" "$KYRN_CACHE/manifests/metrics-server-$METRICS_SERVER_VERSION.yaml" & p6=$!
 wait_all $p1 $p2 $p3 $p4 $p5 $p6 || die "tool acquisition failed"
 
-# Chart archives are OCI blobs: the reference digest is the archive checksum.
+fetch "https://github.com/bitnami-labs/sealed-secrets/releases/download/helm-v$SEALED_SECRETS_CHART_VERSION/sealed-secrets-$SEALED_SECRETS_CHART_VERSION.tgz" \
+  "$SEALED_SECRETS_CHART_SHA256" "$KYRN_CACHE/manifests/sealed-secrets-$SEALED_SECRETS_VERSION.tgz" & p1=$!
+tool kubeseal "$SEALED_SECRETS_VERSION" "https://github.com/bitnami-labs/sealed-secrets/releases/download/$SEALED_SECRETS_VERSION/kubeseal-${SEALED_SECRETS_VERSION#v}-linux-amd64.tar.gz" "$KUBESEAL_SHA256" kubeseal & p2=$!
+wait_all $p1 $p2 || die "tool acquisition failed"
+
+# fetch_chart <reference by manifest digest> <archive>: the pinned manifest is kept
+# beside the archive and names its checksum, so both can be verified without network.
 fetch_chart() {
-  local ref=$1 dest=$2 sum=${1#*@sha256:} tmp
+  local ref=$1 dest=$2 pin=${1#*@sha256:} manifest=$2.manifest sum tmp
+  if ! { [[ -f $manifest ]] && sha256sum -c --status <<<"$pin  $manifest"; }; then
+    tmp=$(mktemp "$manifest.XXXXXX")
+    timeout 60 "$KYRN_BIN/crane" manifest "$ref" > "$tmp" || { rm -f "$tmp"; die "download failed: $ref"; }
+    sha256sum -c --status <<<"$pin  $tmp" || { rm -f "$tmp"; die "checksum mismatch: $ref"; }
+    mv -f "$tmp" "$manifest"
+  fi
+  sum=$(jq -er '[.layers[]|select(.mediaType=="application/vnd.cncf.helm.chart.content.v1.tar+gzip").digest]|if length==1 then .[0]|ltrimstr("sha256:") else error("not a chart") end' "$manifest")
   if [[ -f $dest ]] && sha256sum -c --status <<<"$sum  $dest"; then return 0; fi
   tmp=$(mktemp "$dest.XXXXXX")
-  timeout 120 "$KYRN_BIN/crane" blob "$ref" > "$tmp" || { rm -f "$tmp"; die "download failed: $ref"; }
+  timeout 120 "$KYRN_BIN/crane" blob "${ref%@*}@sha256:$sum" > "$tmp" || { rm -f "$tmp"; die "download failed: $ref"; }
   sha256sum -c --status <<<"$sum  $tmp" || { rm -f "$tmp"; die "checksum mismatch: $ref"; }
   mv -f "$tmp" "$dest"
   log "fetched ${dest##*/}"
 }
 fetch_chart "$CHART_GATEWAY" "$KYRN_CACHE/manifests/gateway-helm-$ENVOY_GATEWAY_VERSION.tgz" & p1=$!
 fetch_chart "$CHART_GATEWAY_CRDS" "$KYRN_CACHE/manifests/gateway-crds-helm-$ENVOY_GATEWAY_VERSION.tgz" & p2=$!
-wait_all $p1 $p2 || die "chart acquisition failed"
+fetch_chart "$CHART_ARGOCD" "$KYRN_CACHE/manifests/argo-cd-$ARGOCD_VERSION.tgz" & p3=$!
+fetch_chart "$CHART_KYVERNO" "$KYRN_CACHE/manifests/kyverno-$KYVERNO_VERSION.tgz" & p4=$!
+wait_all $p1 $p2 $p3 $p4 || die "chart acquisition failed"
 
 if [[ ${1:-} == --dev ]]; then
   tool kubeconform "$KUBECONFORM_VERSION" "https://github.com/yannh/kubeconform/releases/download/$KUBECONFORM_VERSION/kubeconform-linux-amd64.tar.gz" "$KUBECONFORM_SHA256" kubeconform & p1=$!
   tool shellcheck "$SHELLCHECK_VERSION" "https://github.com/koalaman/shellcheck/releases/download/$SHELLCHECK_VERSION/shellcheck-$SHELLCHECK_VERSION.linux.x86_64.tar.gz" "$SHELLCHECK_SHA256" "shellcheck-$SHELLCHECK_VERSION/shellcheck" & p2=$!
-  wait_all $p1 $p2 || die "developer tool acquisition failed"
+  tool kyverno "$KYVERNO_VERSION" "https://github.com/kyverno/kyverno/releases/download/$KYVERNO_VERSION/kyverno-cli_${KYVERNO_VERSION}_linux_x86_64.tar.gz" "$KYVERNO_CLI_SHA256" kyverno & p3=$!
+  wait_all $p1 $p2 $p3 || die "developer tool acquisition failed"
 fi

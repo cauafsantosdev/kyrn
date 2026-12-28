@@ -23,6 +23,12 @@ Kyrn is a local development and learning platform for one trusted operator. It i
 - **Exposure**: the API server and gateway bind to `127.0.0.1`. Docker before version 28 can still let hosts on the same network reach such ports. Probe endpoints are not routed.
 - **Supply**: tools, charts, manifests and images are pinned by checksum or digest. The published reference image is scanned, signed and verified against one exact identity, see [supply chain](supply-chain.md).
 
+Only on instances after `make gitops`, see [GitOps](gitops.md):
+
+- **Admission**: Pods in `kyrn-app` and `kyrn-data` need the signature of the exact publishing workflow. Unsigned images, images signed by another identity, tags, and unsigned init and ephemeral containers are refused. The check fails closed when Kyverno crashes or hangs, but [not when it is scaled to zero](gitops.md#admission).
+- **Argo CD**: projects limit sources, targets and kinds. Each synchronization acts as the account of its project. The controller cannot read the Secrets of the workload.
+- **Sealed Secrets**: after a key change the old key opens nothing in the cluster.
+
 ## Exceptions
 
 | Exception | Reason |
@@ -30,13 +36,17 @@ Kyrn is a local development and learning platform for one trusted operator. It i
 | Node containers are privileged | Required by kind. A process that escapes a Pod to a node can reach the host kernel with high privileges. |
 | `kube-system` is not restricted | Calico and kube-proxy configure the node network. |
 | `kyrn-storage` allows privileged Pods | Short-lived helper Pods mount a hostPath to create and delete volume directories. The controller itself is hardened. |
+| Images in `argocd`, `kyverno`, `sealed-secrets`, `kube-system` and `kyrn-storage` are not checked at admission | A broken policy could block the components that repair it. They are pinned by digest. |
+| The account `sync-platform` is as powerful as an administrator | It installs CRDs and cluster roles. Whoever can change the platform part in Git controls the cluster. |
 | `envoy-gateway-system` has no default denial | Its Pods need the Kubernetes API and receive external traffic. Connections from there to anything but the API Pods are denied at the destination. |
 
 ## Not covered
 
 - The job API has no user authentication. Any local process can call it.
 - Traffic inside the cluster, including PostgreSQL, is not encrypted. Passwords use SCRAM.
-- Kubernetes Secrets are stored unencrypted in etcd inside the control-plane container. The generated passwords and the administrator kubeconfig are in `~/.local/state/kyrn`, readable only by your account.
+- Kubernetes Secrets are stored unencrypted in etcd inside the control-plane container. The generated passwords, the sealing key and the administrator kubeconfig are in `~/.local/state/kyrn`, readable only by your account.
 - Anyone who can edit namespaces or Pod labels can satisfy a network policy or attach a route. Those permissions are a trust boundary.
-- The cluster does not verify image signatures. It runs a locally built image. Third-party images are pinned but not scanned.
+- An instance after `make deploy` alone runs a locally built image and verifies no signature. Third-party images are pinned but not scanned.
+- The recovery copy of the sealing key opens the database passwords. `make down` keeps it. Copies of replaced keys stay until you delete them.
+- Argo CD does not verify commit signatures.
 - Members of the `docker` group control all of this, as they control the host.

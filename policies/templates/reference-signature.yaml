@@ -1,0 +1,42 @@
+{{- $id := include "policies.identity" . | fromJson }}
+# Every image in the workload namespaces must carry a signature of the publisher in
+# identity.env. The only other images are listed by digest. Issuer and subject are
+# exact strings: Kyverno 1.20.0 ignores some of the pattern fields and would accept
+# any signer (kyverno/kyverno#18759).
+apiVersion: policies.kyverno.io/v1
+kind: ImageValidatingPolicy
+metadata:
+  name: kyrn-reference-signature
+  labels: {app.kubernetes.io/part-of: kyrn}
+spec:
+  validationActions: [Deny]
+  failurePolicy: Fail
+  webhookConfiguration: {timeoutSeconds: 30}
+  evaluation: {background: {enabled: false}}
+  autogen: {podControllers: {controllers: []}}
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions: [{key: kubernetes.io/metadata.name, operator: In, values: [kyrn-app, kyrn-data]}]
+    resourceRules:
+      - {apiGroups: [""], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [pods, pods/ephemeralcontainers]}
+  matchConditions:
+    # Only the images decide. Label and finalizer updates must not need a registry.
+    - name: new-pod-or-new-image
+      expression: request.operation == 'CREATE' || object.spec != oldObject.spec
+  matchImageReferences:
+    - expression: "!(ref in {{ include "policies.approved" (dict "root" . "names" (list "IMAGE_POSTGRES")) }})"
+  validationConfigurations: {mutateDigest: false, verifyDigest: true, required: true}
+  attestors:
+    - name: publisher
+      cosign:
+        keyless:
+          identities:
+            - issuer: {{ $id.ISSUER }}
+              subject: https://github.com/{{ $id.REPOSITORY }}/{{ $id.WORKFLOW }}@{{ $id.REF }}
+  validations:
+    - expression: images.containers.all(i, verifyImageSignatures(i, [attestors.publisher]) > 0)
+      message: the image is not signed by the approved publisher
+    - expression: images.initContainers.all(i, verifyImageSignatures(i, [attestors.publisher]) > 0)
+      message: the image of an init container is not signed by the approved publisher
+    - expression: images.ephemeralContainers.all(i, verifyImageSignatures(i, [attestors.publisher]) > 0)
+      message: the image of an ephemeral container is not signed by the approved publisher

@@ -15,7 +15,11 @@ echo
 kc get pods -A
 echo
 kc get pvc -A
-if [[ $STACK == reference ]]; then
+if [[ $STACK == gitops ]]; then
+  echo
+  kc -n argocd get applications.argoproj.io
+fi
+if [[ -n $STACK ]]; then
   echo
   kc get gateway,httproute -A
   printf '\nTry it:\n  curl http://api.kyrn.localhost:%s/version\n' "$HTTP_PORT"

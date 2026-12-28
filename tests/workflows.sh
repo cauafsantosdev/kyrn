@@ -17,14 +17,15 @@ yaml_json() {
   helm_template x "$c" | sed -n 's/^  json: //p' | jq -ce 'fromjson|if .Error then error(.Error) else . end'
 }
 
-# Prints one line per violation. Keys, conditions and containers are lists of what is
-# allowed; commands, matrix and called workflows must be those of the contract.
+# Prints one line per violation. Keys and conditions are lists of what is allowed.
+# Containers and services are not: they would replace the shell and the files of the
+# tests. Steps, matrix, outputs and called workflows must be those of the contract.
 RULES='
   def allowed: {"ci.yaml":["pull_request"],"publish.yaml":["push"],"checks.yaml":["workflow_call"]};
   def job_rights($f;$j): if $f=="publish.yaml" and $j=="publish" then {contents:"read",packages:"write","id-token":"write"}
     elif $f=="publish.yaml" and $j=="verify" then {contents:"read",packages:"read"} else {contents:"read"} end;
   def unexpected($allowed): keys-$allowed|.[]|"unexpected key \(.)";
-  def lines: {run:(.run|rtrimstr("\n")),env:(.env//{})};
+  def step: del(.name)|if .run then .run|=rtrimstr("\n") else . end;
   ($contract[$f]//{}) as $agreed | . as $w | (.on // .["true"]) as $on
   | (if ($on|type)=="string" then {($on):null} elif ($on|type)=="array" then ([$on[]|{(.):null}]|add) else $on end) as $on
   | (if allowed[$f]==null then "unexpected workflow file" else empty end),
@@ -37,16 +38,14 @@ RULES='
     ($w|unexpected(["name","on","true","permissions","concurrency","jobs"])),
     (if ($w.jobs|keys)!=($agreed|keys) then "the jobs are not the agreed ones: \($w.jobs|keys|join(","))" else empty end),
     ($w.jobs|to_entries[]|.key as $j|.value as $job|
-      ($job|unexpected(["name","uses","needs","if","runs-on","timeout-minutes","permissions","outputs","strategy","container","services","steps","continue-on-error"])|"job \($j): \(.)"),
+      ($job|unexpected(["name","uses","needs","if","runs-on","timeout-minutes","permissions","outputs","strategy","steps","continue-on-error"])|"job \($j): \(.)"),
       (if [$job,$job.steps[]?|has("continue-on-error")]|any then "job \($j): continue-on-error hides a failure" else empty end),
       (if ($job|has("if")) and [$f,$j]!=["publish.yaml","publish"] then "job \($j): condition on the job" else empty end),
-      ([$job.container//empty|if type=="object" then unexpected(["image"]),"image \(.image)" else "image \(.)" end]+[$job.services//{}|.[]|"image \(.image)"]|.[]
-        |select(test("^image [^@\\s]+@sha256:[0-9a-f]{64}$")|not)|"job \($j): container is not pinned by digest: \(.)"),
       (if $job.uses!=$agreed[$j].uses then "job \($j): not the agreed workflow" else empty end),
       (if $job.outputs!=$agreed[$j].outputs then "job \($j): not the agreed outputs" else empty end),
       (if $job.strategy!=$agreed[$j].strategy then "job \($j): not the agreed matrix" else empty end),
-      ([$job.steps[]?|select(has("run"))|lines] as $have|[$agreed[$j].commands[]?|lines] as $want
-        |if $have!=$want then "job \($j): not the agreed commands: \(($have-$want)[0]//"one is missing"|tojson)" else empty end),
+      ([$job.steps[]?|step] as $have|[$agreed[$j].steps[]?|step] as $want
+        |if $have!=$want then "job \($j): not the agreed steps: \(($have-$want)[0]//"one is missing or moved"|tojson)" else empty end),
       (if ($job.permissions|type)!="object" then "job \($j): no explicit permissions" else
         ($job.permissions|to_entries[]|select(job_rights($f;$j)[.key]!=.value)|"job \($j): permission \(.key)=\(.value)") end),
       (if $job.uses then (if $job.uses!="./.github/workflows/checks.yaml" then "job \($j): foreign workflow" else empty end),
@@ -128,21 +127,30 @@ check C2 "rejects continue-on-error on a test step" mutated checks.yaml "job tes
 check C2 "rejects continue-on-error on a job" mutated checks.yaml "job test: continue-on-error" 's/(    timeout-minutes: 20\n)/$1    continue-on-error: true\n/'
 check C2 "rejects if: false on a test step" mutated checks.yaml "condition on the step Test: false" "s/($AT_TEST)/\$1        if: false\n/"
 check C2 "rejects a condition on the called tests" mutated ci.yaml "job checks: condition on the job" 's/(  checks:\n)/$1    if: false\n/'
-check C3 "rejects a container without digest" mutated checks.yaml "container is not pinned by digest: image alpine:3.23" 's/(    timeout-minutes: 20\n)/$1    container: alpine:3.23\n/'
-check C3 "rejects a service without digest" mutated checks.yaml "container is not pinned by digest: image postgres:18" 's/(    timeout-minutes: 20\n)/$1    services:\n      db:\n        image: postgres:18\n/'
-pinned() { yields "" altered checks.yaml "s/(    timeout-minutes: 20\n)/\$1    container:\n      image: alpine:3.23\@sha256:$(printf 'a%.0s' {1..64})\n/"; }
-check C3 "control: a container with digest is accepted" pinned
-check C2 "rejects another test command" mutated checks.yaml "job test: not the agreed commands" 's/tests\/run\.sh "\$\{groups\[\@\]\}"/true/'
-check C2 "rejects a test command whose failure is ignored" mutated ci.yaml "job permissions: not the agreed commands" 's/(run\.sh pr-permissions)/$1 || true/'
-check C2 "rejects other variables for the test command" mutated checks.yaml "job test: not the agreed commands" 's/GROUPS_TO_RUN: .*/GROUPS_TO_RUN: static/'
-check C2 "rejects an additional command before the tests" mutated checks.yaml "job test: not the agreed commands" "s/($AT_TEST)/      - run: echo x\n\$1/"
+AT_JOB='(    timeout-minutes: 20\n)' DIGEST=sha256:$(printf 'a%.0s' {1..64})
+check C3 "rejects a container" mutated checks.yaml "job test: unexpected key container" "s/$AT_JOB/\$1    container: alpine:3.23\n/"
+check C3 "rejects a container with a digest" mutated checks.yaml "job test: unexpected key container" "s/$AT_JOB/\$1    container:\n      image: alpine:3.23\@$DIGEST\n/"
+check C3 "rejects a container next to the signing rights" mutated publish.yaml "job publish: unexpected key container" "s/(  publish:\n    needs)/  publish:\n    container: alpine:3.23\@$DIGEST\n    needs/"
+check C3 "rejects a service" mutated checks.yaml "job test: unexpected key services" "s/$AT_JOB/\$1    services:\n      db:\n        image: postgres:18\@$DIGEST\n        volumes: [\"\/:\/host\"]\n/"
+check C3 "rejects another commit of a known action" mutated checks.yaml "job test: not the agreed steps" "s/checkout\@[0-9a-f]{40}/checkout\@${DIGEST:7:40}/"
+check C3 "rejects an additional download over the tests" mutated checks.yaml "job test: not the agreed steps" "s/($AT_TEST)/      - uses: actions\/download-artifact\@9000827ccba6bdab643e8b6fd33ac0654aef8333\n        with: {name: x, path: tests}\n\$1/"
+check C3 "rejects another input of an action" mutated publish.yaml "job publish: not the agreed steps" 's/(download-artifact.*?path: )dist/$1scripts/s'
+check C2 "rejects an additional job" mutated ci.yaml "the jobs are not the agreed ones" 's/(jobs:\n)/$1  other:\n    uses: .\/.github\/workflows\/checks.yaml\n/'
+check C2 "rejects a missing job" mutated ci.yaml "the jobs are not the agreed ones: permissions" 's/  checks:\n.*?(  permissions:\n    name)/$1/s'
+check C2 "rejects another called workflow of this repository" mutated ci.yaml "job checks: not the agreed workflow" 's/workflows\/checks\.yaml/workflows\/publish.yaml/'
+check C2 "rejects an unknown key of a job" mutated publish.yaml "job publish: unexpected key environment" 's/(  publish:\n)/$1    environment: production\n/'
+check C2 "rejects a verification that does not follow publishing" mutated publish.yaml "publishing does not depend on tests, scan and main" 's/needs: publish\n/needs: build\n/'
+check C2 "rejects another test command" mutated checks.yaml "job test: not the agreed steps" 's/tests\/run\.sh "\$\{groups\[\@\]\}"/true/'
+check C2 "rejects a test command whose failure is ignored" mutated ci.yaml "job permissions: not the agreed steps" 's/(run\.sh pr-permissions)/$1 || true/'
+check C2 "rejects other variables for the test command" mutated checks.yaml "job test: not the agreed steps" 's/GROUPS_TO_RUN: .*/GROUPS_TO_RUN: static/'
+check C2 "rejects an additional command before the tests" mutated checks.yaml "job test: not the agreed steps" "s/($AT_TEST)/      - run: echo x\n\$1/"
 check C2 "rejects a test group left out" mutated checks.yaml "job test: not the agreed matrix" 's/ +- \{name: safety.*\n//'
 check C2 "rejects another shell for all commands" mutated checks.yaml "unexpected key defaults" 's/^(jobs:\n)/defaults:\n  run:\n    shell: "true {0}"\n$1/m'
 check C2 "rejects another shell for a step" mutated checks.yaml "unexpected key shell in a step" "s/($AT_TEST)/\$1        shell: \"true {0}\"\n/"
 check C2 "rejects testing other sources" mutated checks.yaml "checkout of something else" 's/(persist-credentials: false\n)/$1          ref: main\n/'
 check C2 "rejects a filter that skips the tests" mutated ci.yaml "the trigger has a filter" 's/pull_request:\n/pull_request:\n    paths-ignore: ["**"]\n/'
 check C7 "rejects another digest handed to the next job" mutated publish.yaml "job publish: not the agreed outputs" 's/digest: \$\{\{ steps\.publish.*/digest: sha256:0/'
-check C2 "rejects a build without the scan" mutated publish.yaml "job build: not the agreed commands" 's/ +scripts\/scan-image\.sh dist\n//'
+check C2 "rejects a build without the scan" mutated publish.yaml "job build: not the agreed steps" 's/ +scripts\/scan-image\.sh dist\n//'
 
 extra() {
   local out; out=$(problems "$FLOWS/ci.yaml" other.yaml) || { echo "$out"; return 1; }

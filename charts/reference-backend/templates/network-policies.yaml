@@ -3,6 +3,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: postgres
+  annotations: {argocd.argoproj.io/sync-wave: "-3"}
   namespace: {{ .Values.dataNamespace }}
 spec:
   podSelector: {matchLabels: {app.kubernetes.io/name: postgres}}
@@ -20,6 +21,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: migrate
+  annotations: {argocd.argoproj.io/sync-wave: "-3"}
   namespace: {{ .Values.dataNamespace }}
 spec:
   podSelector: {matchLabels: {app.kubernetes.io/name: migrate}}
@@ -33,6 +35,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: worker
+  annotations: {argocd.argoproj.io/sync-wave: "-3"}
   namespace: {{ .Values.appNamespace }}
 spec:
   podSelector: {matchLabels: {app.kubernetes.io/name: worker}}

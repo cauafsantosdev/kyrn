@@ -1,5 +1,6 @@
 # Envoy Gateway controller. CRDs come from the separate CRD chart so that only
 # the Standard channel is installed.
+crds: {enabled: false}
 global:
   images:
     envoyGateway:

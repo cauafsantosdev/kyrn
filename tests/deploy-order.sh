@@ -42,7 +42,7 @@ kc() {
 }
 kapply() { local f; for f in "$@"; do event "apply $(basename "$f")"; done; }
 rollout() { event "rollout $2"; [[ ! -e $W/w/no-$(basename "$2") ]]; }
-apply_secret() { event "secret $2"; }
+apply_secret() { event "secret $1"; }
 build_reference_image() { :; }; load_images() { :; }; load_reference_image() { :; }
 ensure_gateway_certificates() { :; }; gateway_programmed() { :; }; route_accepted() { :; }; api_answers() { :; }
 deploy() ( set -e; install_workload )

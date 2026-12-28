@@ -1,0 +1,26 @@
+# Only the admission controller. Reports and background scans would write to etcd
+# all the time and nothing in Kyrn reads them.
+fullnameOverride: kyverno
+upgrade: {acknowledgeLegacyPoliciesNotEnforced: false, legacyPolicyCheck: {enabled: false}}
+crds: {migration: {enabled: false}}
+webhooksCleanup: {enabled: false}
+backgroundController: {enabled: false}
+cleanupController: {enabled: false}
+reportsController: {enabled: false}
+features:
+  admissionReports: {enabled: false}
+  aggregateReports: {enabled: false}
+  policyReports: {enabled: false}
+  validatingAdmissionPolicyReports: {enabled: false}
+  backgroundScan: {enabled: false}
+  policyExceptions: {enabled: false}
+  generateValidatingAdmissionPolicy: {enabled: false}
+admissionController:
+  replicas: 1
+  initContainer:
+    image: {registry: "@@IMAGE_KYVERNO_INIT_REGISTRY@@", repository: "@@IMAGE_KYVERNO_INIT_REPOSITORY@@", tag: "@@IMAGE_KYVERNO_INIT_TAG@@"}
+  container:
+    image: {registry: "@@IMAGE_KYVERNO_REGISTRY@@", repository: "@@IMAGE_KYVERNO_REPOSITORY@@", tag: "@@IMAGE_KYVERNO_TAG@@"}
+    resources:
+      requests: {cpu: 50m, memory: 128Mi}
+      limits: {memory: 512Mi}
