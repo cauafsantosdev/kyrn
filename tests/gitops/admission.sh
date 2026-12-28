@@ -35,7 +35,7 @@ check C5 "an unsigned init container is denied" denied kyrn-app Kyverno "init co
 # Pod Security allows it: only the signature policy is left to refuse it.
 volume() { echo ".spec.volumes=[{name:\"v\",image:{reference:\"$1\"}}]|.spec.containers[0].volumeMounts=[{name:\"v\",mountPath:\"/v\",readOnly:true}]"; }
 test_pod mounts "$(expected_workers | head -1)" idle "$(jq -cn --arg i "$IMAGE_UNSIGNED" '{volumes:[{name:"v",image:{reference:$i}}]}')"
-mounted() { pods_ready pod/mounts && in_pod mounts ls /data | paste -sd' ' | grep -w whoami; }
+mounted() { pods_ready mounts && in_pod mounts ls /data | paste -sd' ' | grep -w whoami; }
 check C5 "A10 control: without the policy an unsigned image is pulled and mounted as a volume" mounted
 check C5 "A10 control: the published image as a volume is accepted" accepted kyrn-app "$(pod volume-ours "$IMAGE_PUBLISHED" "$(volume "$IMAGE_PUBLISHED")")"
 container_created() { kc -n kyrn-app get pod "admission-$RUN-volume-ours" -o json | jq -er '.status.containerStatuses[0].containerID|select(startswith("containerd://"))|.[0:25]'; }
@@ -45,8 +45,10 @@ check C5 "A10: a volume signed by another identity is denied" denied kyrn-app Ky
 check C5 "A10: a volume by tag is denied" denied kyrn-app Kyverno "does not have a digest" "$(pod volume-tag "$IMAGE_PUBLISHED" "$(volume "$ID_IMAGE:src-$BUILD_ID")")"
 check C5 "A10: an unsigned volume is denied in kyrn-data as well" denied kyrn-data Kyverno "image of a volume is not signed" "$(pod volume-data "$IMAGE_POSTGRES" "$(volume "$IMAGE_UNSIGNED")")"
 # A newer Kubernetes may add another place for an image. Then this list changes.
+# rbd.image is no container image: it names a block device of Ceph.
 image_fields() { kc explain pod.spec --recursive | awk '/^FIELDS:/ {on=1; next} on && NF {match($0, /^ */); d=RLENGTH/2; p[d]=$1; if ($1=="image" || $1=="reference") print p[d-1] "." $1}' | LC_ALL=C sort | paste -sd' '; }
-check C5 "A10: the API server knows no other image field of a Pod" yields "containers.image ephemeralContainers.image image.reference initContainers.image volumes.image" image_fields
+check C5 "A10: the API server knows no other image field of a Pod" yields "containers.image ephemeralContainers.image image.reference initContainers.image rbd.image volumes.image" image_fields
+check C5 "A10: a Ceph device is refused by Pod Security" denied kyrn-app "Pod Security" 'restricted volume type "rbd"' "$(pod volume-rbd "$IMAGE_PUBLISHED" '.spec.volumes=[{name:"v",rbd:{monitors:["192.0.2.1"],image:"x"}}]')"
 
 # Kyverno notes its verdict in an annotation between its two webhooks.
 forged() { accepted kyrn-app "$(pod probe "$IMAGE_PUBLISHED")" >/dev/null && kc -n kyrn-app get pod "admission-$RUN-probe" -o json | jq -c '.metadata.annotations // {}'; }

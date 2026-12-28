@@ -99,6 +99,8 @@ stayed_closed() {
 judged_again() { local i; for i in 1 2 3 4 5 6; do [[ $("$W/try" "$API_SERVER") == denied:* ]] || return 1; done; }
 
 baseline > "$W/baseline"
+both_fail_closed() { local w; for w in ivpol.validate vpol.validate; do jq -r '.webhooks[]' "$W/baseline" | grep "^$w.*=Fail\$" || { echo "no webhook $w that fails closed"; return 1; }; done; }
+check C8 "baseline: the webhooks of both policies fail closed" both_fail_closed
 check C8 "control: a signed Pod is accepted" attempt kyrn-app
 check C8 "control: an unsigned Pod is denied" unsigned_denied
 START=$(images)
