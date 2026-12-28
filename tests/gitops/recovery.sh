@@ -104,13 +104,16 @@ start_of() {  # <round> <pod|process>
   fi
   eventually 180 ready "$pod" "$n" >/dev/null && eventually 30 judges "$base.direct" >/dev/null || complete=false
   stop_direct; stop_observers
+  # The same question with approved images: the process does not simply deny everything.
+  eventually 30 yields "$ALLOWED" ask_once "${APPROVED[@]}" >/dev/null || complete=false
   summarize "$1" "$2" "$base.direct" "$base.api" "$complete"
 }
 
+ALLOWED="signature allowed gateway allowed"
 locate "$(kyverno_pod)"
 running() { kc -n kyverno get pod "$(kyverno_pod)" -o json | jq -r '.status.containerStatuses[0]|"\(.image) \(.imageID)"'; }
 check C8 "Kyverno under test" running
-check C8 "direct control: a review with approved images is allowed" yields "signature allowed gateway allowed" ask_once "${APPROVED[@]}"
+check C8 "direct control: a review with approved images images is allowed" yields "$ALLOWED" ask_once "${APPROVED[@]}"
 check C8 "direct control: a review with forbidden images is denied" yields "signature denied gateway denied" ask_once "${FORBIDDEN[@]}"
 for ((round = 1; round <= ROUNDS; round++)); do start_of "$round" pod; start_of "$round" process; done
 
