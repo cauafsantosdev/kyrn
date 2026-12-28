@@ -5,9 +5,12 @@
 # at all and leave a sentinel outside the private state intact.
 # shellcheck source=tests/lib.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
-W=$(mktemp -d); W=$(realpath "$W")
+# The paths are longer than a socket address may be (107 bytes), as with a long TMPDIR.
+# So every run shows that nothing here depends on a short one.
+TOP=$(mktemp -d); TOP=$(realpath "$TOP")
+W=$TOP/$(printf 'deep%.0s' {1..30}); mkdir -m 700 "$W"
 SOCKET_PID=''
-cleanup() { local rc=$?; [[ -z $SOCKET_PID ]] || kill "$SOCKET_PID" 2>/dev/null || true; touch "$W/world/go" 2>/dev/null || true; rm -rf -- "$W"; exit "$rc"; }
+cleanup() { local rc=$?; [[ -z $SOCKET_PID ]] || kill "$SOCKET_PID" 2>/dev/null || true; touch "$W/world/go" 2>/dev/null || true; rm -rf -- "$TOP"; exit "$rc"; }
 trap cleanup EXIT
 export WORLD=$W/world
 SRC=$W/src HOME_FX=$W/state INST=$W/state/instances/fx OUTSIDE=$W/outside
@@ -35,9 +38,10 @@ hold() { [[ -e $WORLD/hold ]] || return 0; touch "$WORLD/held"; bash -c 'until [
 STUB
 
 # --- fixtures -------------------------------------------------------------------
-(cd "$W" && exec openssl s_server -unix "$W/docker.sock" -nocert) >/dev/null 2>&1 & SOCKET_PID=$!
+# The relative name keeps the address short. The scripts only test that the socket exists.
+(cd "$W" && exec openssl s_server -unix docker.sock -nocert) >/dev/null 2>&1 & SOCKET_PID=$!
 has_socket() { [[ -S $W/docker.sock ]]; }
-eventually 10 has_socket >/dev/null
+eventually 10 has_socket >/dev/null || die "the test socket could not be created: $W/docker.sock"
 
 new_world() {
   rm -rf "$WORLD" "$HOME_FX"; mkdir -m 700 "$WORLD" "$HOME_FX"

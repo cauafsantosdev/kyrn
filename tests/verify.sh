@@ -57,4 +57,4 @@ else
   wait_all "${pids[@]}" || rc=1
 fi
 evidence_close "$rc"
-exit "$rc"
+exit "$EVIDENCE_STATUS"

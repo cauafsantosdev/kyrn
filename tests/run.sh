@@ -14,4 +14,4 @@ evidence_open "$(IFS=-; echo "$*")" "tests/run.sh $*"
 rc=0
 for g in "$@"; do run_group "$g" || rc=1; done
 evidence_close "$rc"
-exit "$rc"
+exit "$EVIDENCE_STATUS"
