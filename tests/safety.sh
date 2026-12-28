@@ -5,8 +5,9 @@
 # at all and leave a sentinel outside the private state intact.
 # shellcheck source=tests/lib.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
-# The paths are longer than a socket address may be (107 bytes), as with a long TMPDIR.
-# So every run shows that nothing here depends on a short one.
+# "openssl s_server -unix" accepts at most 31 bytes for the path of its socket, and a
+# socket address at most 107. The paths here are longer than both, as with a long TMPDIR,
+# so every run shows that nothing depends on a short one.
 TOP=$(mktemp -d); TOP=$(realpath "$TOP")
 W=$TOP/$(printf 'deep%.0s' {1..30}); mkdir -m 700 "$W"
 SOCKET_PID=''

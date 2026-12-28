@@ -154,11 +154,33 @@ check B2 "sources: a changed file mode is noticed" invalidated etc/other 'chmod 
 check B2 "sources: another target of a link is noticed, also with equal content" invalidated etc/link 'cp etc/setting etc/other2; ln -sfn other etc/link; rm etc/other2'
 check B2 "sources: a new file is noticed" invalidated etc/new 'echo new > etc/new'
 check B2 "sources: a removed file is noticed" invalidated etc/new 'rm etc/new'
+# The files inside keep their content, mode and times.
+check B2 "sources: a directory that is replaced and put back is noticed" invalidated etc/ 'mv etc away; cp -a away etc; echo other > etc/setting; rm -r etc; mv away etc'
+check B2 "sources: a file that is added and removed again is noticed" invalidated etc/ 'echo x > etc/extra; rm etc/extra'
+check B2 "sources: a project directory that is replaced and put back is noticed" invalidated . 'mv ../copy ../away; cp -a ../away ../copy; rm -r ../copy; mv ../away ../copy'
 check B2 "sources: a link that leaves the tree is noticed" invalidated "(source-files: absolute link: etc/link)" 'ln -sfn /etc/hostname etc/link'
 ln -sfn setting "$copy/etc/link"
 # shellcheck disable=SC2016  # expanded by the generated script
 printf '#!/usr/bin/env bash\nsource "$(dirname -- "$0")/lib.sh"\ncheck X "prose" true\necho more >> "$KYRN_ROOT/etc/note.md"\n' > "$copy/tests/prose.sh"; chmod +x "$copy/tests/prose.sh"
 check B2 "sources control: prose does not count" run_groups 0 "PASS=1" prose
+mkdir "$copy/doc"; echo a > "$copy/doc/a.md"
+# shellcheck disable=SC2016  # expanded by the generated script
+printf '#!/usr/bin/env bash\nsource "$(dirname -- "$0")/lib.sh"\ncheck X "output" true\ncd "$KYRN_ROOT"\ntouch doc/b.md out; rm doc/b.md out\n' > "$copy/tests/output.sh"; chmod +x "$copy/tests/output.sh"
+check B2 "sources control: prose and local output that come and go do not count" run_groups 0 "PASS=1" output
+rm -r "$copy/doc"
+# A run that is told to stop: the group cleans up, its observations stay, and the run
+# neither passes nor looks unfinished.
+interrupted() {  # <signal> <status>
+  local rc=0 p; rm -rf "$W/ev"
+  # shellcheck disable=SC2016  # expanded by the generated script
+  printf '#!/usr/bin/env bash\nsource "$(dirname -- "$0")/lib.sh"\ntrap "echo cleaned >> $EVIDENCE_DIR/long.samples" EXIT\ncheck X "group" true\necho sample > "$EVIDENCE_DIR/long.samples"\ncheck X "long" sleep 30\n' > "$copy/tests/long.sh"; chmod +x "$copy/tests/long.sh"
+  env -u EVIDENCE_RUN -u EVIDENCE_FILE -u EVIDENCE_GROUP EVIDENCE_DIR="$W/ev" KYRN_STATE_HOME="$W/st/kyrn" setsid "$copy/tests/run.sh" long good >/dev/null 2>&1 & p=$!
+  eventually 20 test -s "$W/ev/long.samples" >/dev/null || return 1
+  kill "-$1" "$p"; wait "$p" || rc=$?
+  equals "$rc $(jq -r '"\(.exit_status) \(.summary) \(has("finished"))"' "$W/ev/run.json") $(paste -sd, "$W/ev/long.samples")" "$2 $2 INCONCLUSIVE=1 PASS=1 true sample,cleaned" || return 1
+  equals "$(find "$W/ev" -name '.*' -type f -o -name '.*' -type p | wc -l)" 0 >/dev/null
+}
+check B2 "evidence: an interrupted run keeps its observations and is closed" interrupted TERM 143
 failed_too() {
   local rc=0; rm -rf "$W/ev"
   env -u EVIDENCE_RUN -u EVIDENCE_FILE -u EVIDENCE_GROUP EVIDENCE_DIR="$W/ev" KYRN_STATE_HOME="$W/st/kyrn" "$copy/tests/run.sh" bad edit >/dev/null 2>&1 || rc=$?

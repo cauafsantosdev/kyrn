@@ -46,6 +46,7 @@ case $mode in
 esac
 export INSTANCE
 evidence_open "$INSTANCE-$mode" "tests/verify.sh $mode: $(paste -sd, <<<"$groups")"
+end_on_signals
 load_images "$(expected_workers)" "$IMAGE_AGNHOST"
 rc=0
 if [[ $mode == disruptive ]]; then

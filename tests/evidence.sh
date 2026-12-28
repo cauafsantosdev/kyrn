@@ -5,7 +5,8 @@
 #   <group>.log    complete output of each group
 #   sources.txt    mode, SHA-256 and path of every source file at the start
 # A run whose sources changed on the way is kept, but it proves nothing about one
-# revision: it is marked as invalidated and never ends with status 0.
+# revision: it is marked as invalidated and never ends with status 0. An interrupted
+# run is closed as inconclusive. If it was killed, run.json has no "finished".
 # shellcheck disable=SC2154
 
 # evidence_open <name> <command>
@@ -32,11 +33,28 @@ evidence_open() {
 }
 
 # Names of the sources that are not what they were when the run started. A file that
-# was changed and changed back has the old content, but a new change time. A file that
-# was added and removed again meanwhile is not noticed.
+# was changed and changed back has the old content, but a new change time. The same goes
+# for a directory that was replaced and put back, or in which something was added and
+# removed again: its files look untouched, so the directory is named, with a final "/".
+# Directories without functional sources do not count. The project directory itself
+# counts only when it was moved, because local output and prose come and go in it: a file
+# that was added there and removed again is not noticed, nor is a replaced parent.
 changed_sources() {
-  local now
+  local now files
   now=$(source_manifest 2>&1) || { echo "(${now##*$'\n'})"; return 0; }
+  files=$(changed_files "$now")
+  {
+    [[ -z $files ]] || echo "$files"
+    cd "$KYRN_ROOT"
+    find . -maxdepth 0 -cnewer "$EVIDENCE_DIR/.started" ! -newer "$EVIDENCE_DIR/.started" -print
+    functional <<<"$now" | cut -d' ' -f3- | awk -F/ '{d=""; for (i=1; i<NF; i++) {d=d $i "/"; if (!(d in was)) {was[d]; print d}}}' | tr '\n' '\0' |
+      find -files0-from - -maxdepth 0 -cnewer "$EVIDENCE_DIR/.started" -print | while IFS= read -r d; do
+        awk -v d="$d" 'index($0, d)==1 && substr($0, length(d)+1) !~ "/" {found=1} END {exit !found}' <<<"$files" || echo "$d"
+      done
+  } | LC_ALL=C sort -u
+}
+changed_files() {  # <manifest now>
+  local now=$1
   {
     diff <(functional < "$EVIDENCE_DIR/sources.txt") <(functional <<<"$now") | sed -nE 's/^[<>] [0-7]{6} [0-9a-f]{64} //p' || true
     (cd "$KYRN_ROOT" && functional <<<"$now" | cut -d' ' -f3- | tr '\n' '\0' | find -files0-from - -maxdepth 0 -cnewer "$EVIDENCE_DIR/.started" -print)
@@ -65,9 +83,32 @@ evidence_close() {
 }
 
 # run_group <group> [argument...]: one test script with its complete output kept.
-# The group's own children write to the log, so its end is the end of the script.
+# The group's own children write to the log, so its end is the end of the script. It
+# runs beside this shell, so that a signal can end it.
 run_group() {
-  local rc=0 name=${1//\//-}
-  EVIDENCE_GROUP=$1 "$KYRN_ROOT/tests/$1.sh" "${@:2}" 2>&1 3>&- | tee "$EVIDENCE_DIR/$name.log" >&2 || rc=1
+  local rc=0 name=${1//\//-} out
+  out=$EVIDENCE_DIR/.output.$name; mkfifo "$out"
+  tee "$EVIDENCE_DIR/$name.log" < "$out" >&2 & local reader=$!
+  EVIDENCE_GROUP=$1 "$KYRN_ROOT/tests/$1.sh" "${@:2}" > "$out" 2>&1 3>&- & local script=$!
+  echo "$script" > "$EVIDENCE_DIR/.running.$name"
+  wait "$script" || rc=1
+  wait "$reader" || rc=1
+  rm -f -- "$out" "$EVIDENCE_DIR/.running.$name"
   return "$rc"
+}
+
+# end_on_signals: a run that is told to stop ends its groups, waits until they have
+# cleaned up and closes the evidence. What was observed until then is already there.
+end_on_signals() { trap 'evidence_interrupted INT 130' INT; trap 'evidence_interrupted TERM 143' TERM; }
+evidence_interrupted() {
+  local mark p pids=() end=$((SECONDS + 60))
+  trap '' INT TERM
+  for mark in "$EVIDENCE_DIR"/.running.*; do [[ ! -e $mark ]] || pids+=("$(< "$mark")"); done
+  for p in "${pids[@]}"; do kill -TERM "$p" 2>/dev/null || true; pkill -TERM -P "$p" 2>/dev/null || true; done
+  for p in "${pids[@]}"; do while kill -0 "$p" 2>/dev/null && ((SECONDS < end)); do sleep 0.2; done; done
+  jq -cn --arg t "$(date -u +%FT%TZ)" --arg run "$EVIDENCE_RUN" --arg s "$1" \
+    '{time:$t,run:$run,group:"evidence",gate:"RUN",status:"INCONCLUSIVE",ms:0,check:"the run reaches its end",detail:"ended by SIG\($s)"}' >> "$EVIDENCE_FILE"
+  evidence_close "$2"
+  rm -f -- "$EVIDENCE_DIR"/.output.* "$EVIDENCE_DIR"/.running.*
+  exit "$EVIDENCE_STATUS"
 }

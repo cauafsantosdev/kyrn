@@ -11,6 +11,7 @@ for g in "$@"; do
 done
 require_local_docker
 evidence_open "$(IFS=-; echo "$*")" "tests/run.sh $*"
+end_on_signals
 rc=0
 for g in "$@"; do run_group "$g" || rc=1; done
 evidence_close "$rc"
