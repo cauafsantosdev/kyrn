@@ -405,7 +405,7 @@ check A1 "make rekey refuses an instance without Sealed Secrets" unmanaged
 GITOPS_PLAN=$SAFE_PLAN,gitops/projects,gitops/admission,gitops/drift
 check A1 "make verify adds the GitOps groups on such an instance" plan_is "$GITOPS_PLAN" tests/verify.sh --plan default gitops
 check A1 "make resilience replaces the release group on such an instance" plan_is \
-  "workload/e2e --replace-database,workload/reliability --interrupt,gitops/release --interrupt,gitops/failure --interrupt,gitops/rekey --interrupt" tests/verify.sh --plan disruptive gitops
+  "workload/e2e --replace-database,workload/reliability --interrupt,gitops/release --interrupt,gitops/failure --interrupt,gitops/recovery --interrupt,gitops/rekey --interrupt" tests/verify.sh --plan disruptive gitops
 for g in gateway isolation e2e reliability release; do cp "$SRC/tests/foundation/network.sh" "$SRC/tests/workload/$g.sh"; done
 executed() {  # <expected groups> <make target> [NAME=value...]
   ready_instance; set_state STACK reference
