@@ -79,11 +79,13 @@ Two barriers apply. The project refuses a source, target or kind. In addition ev
 | `envoy-gateway-system` | the two pinned digests of Envoy and Envoy Gateway |
 | all others | not checked |
 
+This covers the images of containers, init containers and ephemeral containers, and images that a Pod only mounts (`spec.volumes[].image`). Kyverno 1.20.0 does not look at the last kind by itself, so the policies name it. Kubernetes 1.37 always allows such volumes, and Pod Security does not refuse them.
+
 Pod Security is a separate barrier and refuses privileged Pods even with an approved image.
 
 **The check fails closed.** Verifying a signature needs the registry and the public keys of Sigstore. If Kyverno, GHCR or the network is not available, new Pods in these namespaces are refused. Running Pods continue. So after an outage without network, a crashed Pod is replaced only when the network is back, although its image is on the node.
 
-**One way to open it: scaling Kyverno to zero, or deleting its Deployment.** Kyverno then removes its own webhooks, and nothing is checked. A crash, a hang or a deleted Pod does not do this. Only an administrator or a change to the platform part in Git can. Argo CD restores a change made by hand; in tests the check was missing for 39 s. While Argo CD is stopped or paused, it stays missing. Pods accepted in that time keep running.
+**One way to open it: scaling Kyverno to zero, or deleting its Deployment.** Kyverno then removes its own webhooks, and nothing is checked. A crash, a hang, a deleted Pod or `rollout restart` did not do this in the tests. They try a forbidden Pod every 250 ms and record every change of the webhook configurations. That is evidence from samples and not a guarantee for every moment. Only an administrator or a change to the platform part in Git can scale or delete the Deployment. Argo CD restores a change made by hand; in tests the check was missing for 39 s. While Argo CD is stopped or paused, it stays missing. Pods accepted in that time keep running.
 
 `argocd`, `sealed-secrets` and `kyverno` are not checked on purpose: a broken policy could otherwise block the components that would repair it. Their images are pinned by digest.
 

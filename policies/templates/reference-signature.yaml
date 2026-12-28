@@ -1,7 +1,7 @@
 {{- $id := include "policies.identity" . | fromJson }}
-# Every image in the workload namespaces must carry a signature of the publisher in
-# identity.env. The only other images are listed by digest. Issuer and subject are
-# exact strings: Kyverno 1.20.0 ignores some of the pattern fields and would accept
+# Every image in the workload namespaces, also one that is only mounted as a volume,
+# must carry a signature of the publisher in identity.env. The only other images are
+# listed by digest. Issuer and subject are exact strings: Kyverno 1.20.0 ignores some of the pattern fields and would accept
 # any signer (kyverno/kyverno#18759).
 apiVersion: policies.kyverno.io/v1
 kind: ImageValidatingPolicy
@@ -23,6 +23,11 @@ spec:
     # Only the images decide. Label and finalizer updates must not need a registry.
     - name: new-pod-or-new-image
       expression: request.operation == 'CREATE' || object.spec != oldObject.spec
+  # For a Pod, Kyverno finds the images of the three kinds of containers by itself, but
+  # not those of volumes. This list is added to its own.
+  images:
+    - name: volumes
+      expression: object.spec.?volumes.orValue([]).filter(v, has(v.image)).map(v, v.image.?reference.orValue(''))
   matchImageReferences:
     - expression: "!(ref in {{ include "policies.approved" (dict "root" . "names" (list "IMAGE_POSTGRES")) }})"
   validationConfigurations: {mutateDigest: false, verifyDigest: true, required: true}
@@ -40,3 +45,5 @@ spec:
       message: the image of an init container is not signed by the approved publisher
     - expression: images.ephemeralContainers.all(i, verifyImageSignatures(i, [attestors.publisher]) > 0)
       message: the image of an ephemeral container is not signed by the approved publisher
+    - expression: images.volumes.all(i, verifyImageSignatures(i, [attestors.publisher]) > 0)
+      message: the image of a volume is not signed by the approved publisher

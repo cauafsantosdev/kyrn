@@ -21,6 +21,7 @@ spec:
       expression: >-
         (object.spec.containers + object.spec.?initContainers.orValue([])).map(c, c.image)
         + object.spec.?ephemeralContainers.orValue([]).map(c, c.image)
+        + object.spec.?volumes.orValue([]).filter(v, has(v.image)).map(v, v.image.?reference.orValue(''))
   validations:
     - expression: variables.used.all(i, i in variables.approved)
       message: the image is not in the list of approved digests

@@ -197,9 +197,10 @@ check C2 "no exception is in force" none_open
 # The tool returns 0 also when it evaluated nothing, so its counts are compared.
 printf 'apiVersion: cli.kyverno.io/v1alpha1\nkind: Values\nmetadata: {name: values}\nnamespaceSelector:\n' > "$W/values.yaml"
 for ns in kyrn-app kyrn-data envoy-gateway-system kyrn-test; do printf '  - {name: %s, labels: {kubernetes.io/metadata.name: %s}}\n' "$ns" "$ns" >> "$W/values.yaml"; done
-pod() {  # <namespace> <image> [init image] [ephemeral image]
-  jq -cn --arg ns "$1" --arg i "$2" --arg init "${3:-}" --arg e "${4:-}" '{apiVersion:"v1",kind:"Pod",metadata:{name:"p",namespace:$ns},
-    spec:({containers:[{name:"c",image:$i}]} + (if $init=="" then {} else {initContainers:[{name:"i",image:$init}]} end) + (if $e=="" then {} else {ephemeralContainers:[{name:"e",image:$e}]} end))}'
+pod() {  # <namespace> <image> [init image] [ephemeral image] [volume image]
+  jq -cn --arg ns "$1" --arg i "$2" --arg init "${3:-}" --arg e "${4:-}" --arg v "${5:-}" '{apiVersion:"v1",kind:"Pod",metadata:{name:"p",namespace:$ns},
+    spec:({containers:[{name:"c",image:$i}]} + (if $init=="" then {} else {initContainers:[{name:"i",image:$init}]} end) + (if $e=="" then {} else {ephemeralContainers:[{name:"e",image:$e}]} end)
+      + {volumes:([{name:"empty",emptyDir:{}}] + (if $v=="" then [] else [{name:"v",image:{reference:$v}}] end))})}'
 }
 # Without an answer from the registry or Sigstore there is no verdict. Only then the
 # question is asked again, at most three times.
@@ -231,11 +232,19 @@ verdict "signature: the pinned PostgreSQL is accepted" signature accepted "" kyr
 wait_all "${parallel[@]}" || exit 1; parallel=()
 verdict "signature: an unsigned init container is denied" signature denied "image of an init container is not signed" kyrn-app "$IMAGE_PUBLISHED" "$IMAGE_UNSIGNED"
 verdict "signature: an unsigned ephemeral container is denied" signature denied "image of an ephemeral container is not signed" kyrn-app "$IMAGE_PUBLISHED" "" "$IMAGE_UNSIGNED"
+verdict "signature: the published image as a volume is accepted" signature accepted "" kyrn-app "$IMAGE_PUBLISHED" "" "" "$IMAGE_PUBLISHED"
+verdict "signature: an unsigned image as a volume is denied" signature denied "image of a volume is not signed" kyrn-app "$IMAGE_PUBLISHED" "" "" "$IMAGE_UNSIGNED"
+wait_all "${parallel[@]}" || exit 1; parallel=()
+verdict "signature: a volume of another signer is denied" signature denied "no matching CertificateIdentity found" kyrn-app "$IMAGE_PUBLISHED" "" "" "$IMAGE_SIGNED_BUNDLE"
+verdict "signature: a volume by tag is denied" signature denied "does not have a digest" kyrn-app "$IMAGE_PUBLISHED" "" "" "$TAGGED"
+verdict "signature: the pinned PostgreSQL as a volume is accepted" signature accepted "" kyrn-data "$IMAGE_PUBLISHED" "" "" "$IMAGE_POSTGRES"
 verdict "another publisher: its own image is accepted" signature-other accepted "" kyrn-app "$IMAGE_SIGNED_BUNDLE"
 verdict "another publisher: the image of Kyrn is denied" signature-other denied "no matching CertificateIdentity found" kyrn-app "$IMAGE_PUBLISHED"
 verdict "signature: other namespaces are not its business" signature ignored "" kyrn-test "$IMAGE_UNSIGNED"
 verdict "gateway: the pinned Envoy is accepted" gateway-images accepted "" envoy-gateway-system "$IMAGE_ENVOY"
 verdict "gateway: another image is denied" gateway-images denied "not in the list of approved digests" envoy-gateway-system "$IMAGE_ENVOY" "$IMAGE_UNSIGNED"
+verdict "gateway: the pinned Envoy as a volume is accepted" gateway-images accepted "" envoy-gateway-system "$IMAGE_ENVOY" "" "" "$IMAGE_ENVOY"
+verdict "gateway: another image as a volume is denied" gateway-images denied "not in the list of approved digests" envoy-gateway-system "$IMAGE_ENVOY" "" "" "$IMAGE_UNSIGNED"
 wait_all "${parallel[@]}" || exit 1
 
 # --- sealing ---------------------------------------------------------------------------------------------
