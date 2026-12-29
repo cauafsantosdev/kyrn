@@ -250,8 +250,7 @@ install_workload() {
   load_reference_image
 
   kapply "$out/50-gateway-crds.yaml"
-  KC_TIMEOUT=0 kc wait --for=condition=Established --timeout=60s crd/gateways.gateway.networking.k8s.io \
-    crd/httproutes.gateway.networking.k8s.io crd/envoyproxies.gateway.envoyproxy.io >/dev/null
+  crds_established crd/gateways.gateway.networking.k8s.io crd/httproutes.gateway.networking.k8s.io crd/envoyproxies.gateway.envoyproxy.io
   kapply "$out/60-namespaces.yaml"
   kapply "$out/61-default-deny.yaml"
   ensure_gateway_certificates

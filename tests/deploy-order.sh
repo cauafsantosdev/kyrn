@@ -130,3 +130,16 @@ check B3 "M03: a recorded deployment proves an existing database" kept "$R" no_o
 check B3 "M03: a failed volume lookup is not a first initialization" kept "" lookup_fails persistentvolumeclaim
 check B3 "M03: a failed Secret lookup is not a first initialization" kept "" lookup_fails 'get secret'
 check B3 "M03: damaged files without any database are not replaced silently" kept "No database exists yet" no_objects truncate_one
+
+# --- new resource definitions -------------------------------------------------------
+# kubectl gives up at once on a definition without conditions, as it is right after apply.
+new_definition() (  # <failures before it is established>
+  echo "$1" > "$W/left"
+  # shellcheck disable=SC2329  # called by crds_established
+  kc() { local n; n=$(< "$W/left"); ((n == 0)) || { echo $((n - 1)) > "$W/left"; echo "error: .status.conditions accessor error" >&2; return 1; }; }
+  # shellcheck disable=SC2329  # called by wait_for
+  sleep() { SECONDS=$((SECONDS + 1)); }
+  crds_established crd/x 2>&1
+)
+check B3 "a definition without conditions is waited for" new_definition 2
+check B3 "a definition that is never established stops the installation" refuses "timed out after 60s" new_definition 999

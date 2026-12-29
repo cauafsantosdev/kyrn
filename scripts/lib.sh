@@ -396,6 +396,8 @@ assert_owned_docker() {
 kc() {
   "$KYRN_BIN/kubectl" --kubeconfig="$KCFG" --context="$KCTX" --request-timeout="${KC_TIMEOUT:-30s}" "$@"
 }
+# "kubectl wait" fails at once if a definition is so new that it has no conditions yet.
+crds_established() { KC_TIMEOUT=0 wait_for 60 "$# resource definitions established" kc wait --for=condition=Established --timeout=5s "$@"; }
 
 # absent <kubectl get arguments>: succeed only if the API server itself answers
 # NotFound. An unreachable server, an expired login or an empty answer fails.

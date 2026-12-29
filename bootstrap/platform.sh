@@ -104,7 +104,7 @@ apply_sealed() {  # <sealing directory>
 }
 install_sealed_secrets() {  # <key ID>
   render_sealed_secrets "$1" | kapply -
-  KC_TIMEOUT=0 kc wait --for=condition=Established --timeout=60s crd/sealedsecrets.bitnami.com >/dev/null
+  crds_established crd/sealedsecrets.bitnami.com
   rollout sealed-secrets deployment/sealed-secrets
 }
 
@@ -115,7 +115,7 @@ install_argocd() {  # <directory with the rendered manifests>
     openssl rand -hex 24 | tr -d '\n' | kc -n argocd create secret generic argocd-redis --from-file=auth=/dev/stdin >/dev/null
   fi
   kapply "$1/70-argocd.yaml"
-  KC_TIMEOUT=0 kc wait --for=condition=Established --timeout=60s crd/applications.argoproj.io crd/appprojects.argoproj.io >/dev/null
+  crds_established crd/applications.argoproj.io crd/appprojects.argoproj.io
   # Access rules and projects exist before anything can be synchronized.
   kapply "$1/71-access.yaml"
   kapply "$1/72-projects.yaml"
