@@ -19,10 +19,12 @@ job=$(kc -n kyrn-data get jobs -l app.kubernetes.io/name=migrate -o json | jq -e
 job_uid() { kc -n kyrn-data get job "$job" --ignore-not-found -o jsonpath='{.metadata.uid}'; }
 condition() { equals "$(kc -n kyrn-data get job "$job" -o json | jq -r --arg t "$1" 'any(.status.conditions[]?; .type==$t and .status=="True")')" true; }
 new_job() { local now; now=$(job_uid); [[ -n $now && $now != "$REMOVED" ]] && echo "$job is new"; }
+# Argo CD repairs the same revision ever more slowly: 2 s after its last synchronization,
+# then 6, 18, 54, 162 and at most 300 s. A new commit, as in a real release, starts anew.
 again() {  # remove the Job and wait until Argo CD has created it anew
   REMOVED=$(job_uid)
   kc -n kyrn-data delete job "$job" --wait=true >/dev/null; refresh_applications reference
-  eventually 240 new_job
+  eventually 330 new_job
 }
 health_is() { equals "$(applications | jq -r '.items[]|select(.metadata.name=="reference").status.health.status')" "$1"; }
 history() { yields "$(expected_migrations)" applied_migrations; }
