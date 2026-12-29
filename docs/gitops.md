@@ -39,7 +39,7 @@ Change Git. Argo CD notices a commit on a followed branch within about 3 minutes
 
 **Promoting an image.** Put the digest that the `publish` workflow reported into [clusters/reference-image.yaml](../clusters/reference-image.yaml). Admission refuses anything that the approved workflow did not sign.
 
-**Changing something by hand** does not last: Argo CD restores fields that Git contains. Fields that Git does not contain are left alone. This is why a chart with an autoscaler does not set `replicas`.
+**Changing something by hand** does not last: Argo CD restores fields that Git contains. Fields that Git does not contain are left alone. This is why a chart with an autoscaler does not set `replicas`. If the same revision has to be repaired again and again, Argo CD waits longer each time: 2 s after its last synchronization, then 6, 18, 54, 162 and at most 300 s. Time alone does not reset this; a new commit does.
 
 **Pausing** one Application for an investigation:
 
@@ -85,7 +85,7 @@ Pod Security is a separate barrier and refuses privileged Pods even with an appr
 
 **The check fails closed.** Verifying a signature needs the registry and the public keys of Sigstore. If Kyverno, GHCR or the network is not available, new Pods in these namespaces are refused. Running Pods continue. So after an outage without network, a crashed Pod is replaced only when the network is back, although its image is on the node.
 
-**One way to open it: scaling Kyverno to zero, or deleting its Deployment.** Kyverno then removes its own webhooks, and nothing is checked. Only an administrator or a change to the platform part in Git can do that. Argo CD restores a change made by hand; in tests the check was missing for 37 to 53 s. While Argo CD is stopped or paused, it stays missing. Pods accepted in that time keep running.
+**One way to open it: scaling Kyverno to zero, or deleting its Deployment.** Kyverno then removes its own webhooks, and nothing is checked. Only an administrator or a change to the platform part in Git can do that. Argo CD restores a change made by hand. In tests, which did this once in several minutes, the check was missing for 37 to 53 s. If it is repeated within minutes, Argo CD [waits up to 5 minutes](#changing-the-workload) before it restores the Deployment, and the check is missing for that long. While Argo CD is stopped or paused, it stays missing. Pods accepted in that time keep running.
 
 **A start of Kyverno was a second way, up to version 1.20.0.** The process answered requests before it had loaded its policies, and accepted everything for a moment, although its webhooks fail closed ([kyverno/kyverno#16281](https://github.com/kyverno/kyverno/issues/16281)). Version 1.20.1 loads them first. Kyrn uses **a release candidate** of it, because the release does not exist yet. A policy that cannot be compiled is still skipped at the start, and then nothing is checked against it.
 

@@ -74,6 +74,10 @@ closed_until() {  # <n> <command...>
   echo "Kyverno did not answer again, or the outage was not seen ($missed)"; return "$INCONCLUSIVE"
 }
 
+# One attempt can last as long as the whole outage and then be denied. So it is the
+# observer, which does not wait for an answer, that shows that there was one.
+outage_met() { (($(seen "$SAMPLES" closed) > 0)); }
+
 observe hang
 read -r -a FROZEN < <(pod_process kyverno "$(kyverno_pod)")
 docker exec "${FROZEN[0]}" kill -STOP "${FROZEN[1]}"
@@ -90,7 +94,7 @@ check C8 "hang: no forbidden Pod was accepted in any sample" stayed_closed close
 observe crash
 pod=$(kyverno_pod); read -r node pid < <(pod_process kyverno "$pod")
 docker exec "$node" kill -KILL "$pid"
-check C8 "crash: unsigned Pods are refused until Kyverno judges again" closed_until 1 true
+check C8 "crash: unsigned Pods are refused until Kyverno judges again" closed_until 0 outage_met
 check C8 "both policies judge again after the crash" eventually 60 judged_again
 check C8 "it was a restart of the container in the same Pod" yields "$pod" kyverno_pod
 observed
@@ -98,7 +102,7 @@ check C8 "crash: no forbidden Pod was accepted in any sample" stayed_closed clos
 
 observe deletion
 kc -n kyverno delete pod "$pod" --grace-period=0 --force >/dev/null 2>&1
-check C8 "deleted Pod: unsigned Pods are refused until Kyverno judges again" closed_until 1 true
+check C8 "deleted Pod: unsigned Pods are refused until Kyverno judges again" closed_until 0 outage_met
 check C8 "both policies judge again after the deletion" eventually 60 judged_again
 check C8 "after the restart the signed Pod is accepted" eventually 120 attempt kyrn-app
 observed
