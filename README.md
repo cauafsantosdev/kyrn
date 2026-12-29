@@ -66,7 +66,7 @@ make down CONFIRM=dev         # CONFIRM is required because the database holds d
 | `make gitops` | Hands the instance to Argo CD, with or without a previous `make deploy`. Safe to repeat. See [GitOps](docs/gitops.md). |
 | `make rekey` | Replaces the key of the Sealed Secrets. |
 | `make verify` | Runs non-disruptive tests in parallel and records evidence. |
-| `make resilience` | Interrupts the database, API and worker on purpose, and tests slow, failing and repeated releases. It changes and restores the schema and the local credentials, so use it on disposable instances. Takes about 4.5 minutes. |
+| `make resilience` | Interrupts the database, API and worker on purpose, and tests slow, failing and repeated releases. It changes and restores the schema and the local credentials, so use it on disposable instances. Takes about 9 minutes, and up to 20 if it is repeated on the same Git revision. |
 | `make repeat` | Repeats the setup and proves that nothing changed. Injects and removes drift, so use it on disposable instances. |
 | `make recover-credentials` | Restores lost local database passwords from the cluster. See [operations](docs/operations.md#lost-database-credentials). |
 | `make diff` | Shows drift between the cluster and the desired state. `scripts/diff.sh` exits with 0 for no drift, 1 for drift and 2 if the comparison failed. |

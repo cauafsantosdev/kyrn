@@ -107,7 +107,7 @@ Measured on 2026-12-28 with the revision after the results above, on ordinary di
 
 **Images that a Pod only mounts were not verified.** With the policies of the results above, a Pod with an approved container and an unsigned image in `spec.volumes[].image` was accepted in `kyrn-app`, and the program from that image ran there. The same image as a container was denied. The cause: Kyverno 1.20.0 collects the images of containers, init containers and ephemeral containers only, and Pod Security of Kubernetes 1.37 allows such volumes. After the correction the same Pods were denied on the same instance, for the missing signature, another signer, a missing digest or a digest that is not listed. The published image, and the pinned ones, are still accepted as volumes.
 
-**Admission during disturbances.** A forbidden Pod was tried every 250 ms, against both policies in turn, while a watch recorded every change of the webhook configurations. These are samples of two runs, not a proof for every moment.
+**Admission during disturbances.** A forbidden Pod was tried every 250 ms, against one of the two policies at random, while a watch recorded every change of the webhook configurations. These are samples of two runs, not a proof for every moment.
 
 | Disturbance | Attempts | Refused without a judgement | Denied by the policy | Accepted |
 |---|---|---|---|---|
@@ -117,7 +117,7 @@ Measured on 2026-12-28 with the revision after the results above, on ordinary di
 | `rollout restart` | 163 / 184 | 0 / 1 | 163 / 183 | 0 / 0 |
 | Scaled to zero, the known limit | 163 / 168 | 0 / 6 | 43 / 38 | **120 / 124** |
 
-In the first four rows no webhook configuration changed. In the last one the watch saw them being deleted, so both observers can find an opening.
+In the first four rows no webhook configuration changed. In the last one the watch saw them being deleted, so both observers can find an opening. A later review ran the same test twice, and in one run an unsigned Pod **was accepted** just after the process had been killed. The next section explains why.
 
 **Handover of the four database Secrets.** Argo CD does not know them, so the earlier check for fields of the old owner did not include them. Now it does: before the handover bootstrap owned fields of all four, afterwards of none. They kept their identity and data, also after a second full synchronization. A Secret that bootstrap wrote again on purpose was noticed. `make gitops` took 186 s, and none of 379 external requests failed.
 
@@ -128,6 +128,49 @@ In the first four rows no webhook configuration changed. In the last one the wat
 **Disk latency.** On the `full` instance the 99th percentile of WAL flushes stayed at or below 0.26 s in every test run, without a restart of the control plane. It reached 4 s, with restarts, twice outside of them: during the installation, and when other tests ran on the machine while the instance was idle. In the handover that counts it reached 2 s, without a restart. etcd changed no leader on any of the instances.
 
 The fingerprint has another format since this revision. It covers the file mode and the target of a link, so it cannot be compared with the earlier ones.
+
+### Openings at the start of Kyverno
+
+Measured on 2026-12-28 and 29, on ordinary disk storage.
+
+**Cause.** Kyverno 1.20.0 answers as soon as its caches are filled, but compiles its policies only afterwards. Until then it finds no matching policy and answers "allowed". Its webhooks fail closed only when there is no answer. Attempts every 250 ms mostly miss this moment. `experiments/admission-recovery.sh` therefore asks both policies without a pause, at the Pod itself and through the API server. Half of the starts were new Pods, the other half killed processes in the same Pod.
+
+| | Kyverno 1.20.0, former revision | Kyverno 1.20.1-rc.2 |
+|---|---|---|
+| Starts observed | 20 | 60 |
+| Starts in which the process answered "allowed" | **20** | 0 |
+| "Allowed" among all direct answers | 321 of 30,772 | 0 of 79,495 |
+| Length of an opening, for each policy | 90 to 110 ms | none seen |
+| Starts in which the API server accepted a forbidden Pod | **3**, 9 Pods, all after a killed process | 0 |
+| Longest time without a direct answer at a start | 8 ms | 8 ms |
+
+In every start of both columns the same questions with approved images were answered with "allowed", and both policies denied in the end.
+
+This supports the correction in the source, where the policies are now compiled before the first answer. It does not prove that no opening exists. With 0 of 60, up to 5 % of the starts could still have one (95 % confidence), and one shorter than the unobserved 8 ms would not be seen. A policy that cannot be compiled is skipped at the start, and that was not tested. The corrected version is a release candidate.
+
+**The other disturbances with the corrected version.** Three complete runs of `make resilience` on one `full` instance. Now the policies are asked in turn, every 250 ms, and any change of the content of the webhook configurations counts.
+
+| Disturbance | Attempts | Refused without a judgement | Denied by the policy | Accepted |
+|---|---|---|---|---|
+| Kyverno hangs | 137 / 137 / 137 | 83 / 83 / 83 | 54 / 54 / 54 | 0 / 0 / 0 |
+| Its process is killed | 92 / 32 / 62 | 61 / 4 / 33 | 31 / 28 / 29 | 0 / 0 / 0 |
+| Its Pod is deleted | 180 / 178 / 139 | 115 / 81 / 76 | 65 / 97 / 63 | 0 / 0 / 0 |
+| `rollout restart` | 132 / 179 / 164 | 1 / 2 / 1 | 131 / 177 / 163 | 0 / 0 / 0 |
+| Scaled to zero, the known limit | 166 / 166 / 173 | 0 / 0 / 6 | 43 / 42 / 39 | **123 / 124 / 128** |
+
+Each policy was asked at least every 510 ms. In the first four rows no webhook configuration changed. After the scaling to zero nothing was checked for 38.2, 38.2 and 39.9 s, and for 36.8 to 53 s in all runs so far. That is not an upper limit: Argo CD waits [up to 5 minutes](../docs/gitops.md#changing-the-workload) before it repairs the same revision again.
+
+**Handover and verification.** `experiments/handover.sh lite`, `make repeat` and `make verify` passed with the corrected version as well.
+
+**Failed runs.** All of them are kept.
+
+- Two installations stopped because `kubectl wait` fails at once on a resource definition that has no conditions yet. Another project was using the disk heavily. The installation now waits. One of them was repeated without removing the instance and stopped again: the server of Argo CD had meanwhile created its own project `default`, and bootstrap does not take over its fields. This is not corrected. `make down` and a new instance help.
+- One `make resilience` failed directly after another on the same revision. Argo CD waited 300 s to restore the migration Job and the test only 240 s. `make repeat` and `make verify` then failed because that Job was missing.
+- One `make resilience` was inconclusive: a single attempt lasted 26 s, as long as the whole outage of Kyverno, and was then denied. The observer had met the outage in 79 samples, without an accepted Pod.
+- One `make verify` failed because Argo CD had finished a requested comparison within the same second as the one before.
+- One `make resilience` was ended with a signal on purpose. It closed after 10 s as inconclusive and kept its observations.
+
+The second, third and fourth were defects of the tests, which are corrected.
 
 ## Test sensitivity
 
