@@ -20,8 +20,8 @@ FROZEN=() INTERVAL=250
 W=$(mktemp -d "$STATE_DIR/.failure.XXXXXX")   # holds the client key of the instance for a while
 # shellcheck source=tests/gitops/observers.sh
 source "$KYRN_ROOT/tests/gitops/observers.sh"
-thaw() { ((${#FROZEN[@]} == 0)) || docker exec "${FROZEN[0]}" kill -CONT "${FROZEN[1]}" 2>/dev/null || true; FROZEN=(); }
-trap 'rc=$?; thaw; stop_observers; rm -rf -- "$W"; exit "$rc"' EXIT
+thaw() { ((${#FROZEN[@]} == 0)) || signal_admission CONT "${FROZEN[@]}" || return "$INCONCLUSIVE"; FROZEN=(); }
+trap 'rc=$?; thaw || rc=$?; stop_observers; rm -rf -- "$W"; exit "$rc"' EXIT
 trap 'exit 143' TERM; trap 'exit 130' INT
 no_answer() { refuses "failed calling webhook" attempt kyrn-app "$@"; }
 
@@ -79,8 +79,10 @@ closed_until() {  # <n> <command...>
 outage_met() { (($(seen "$SAMPLES" closed) > 0)); }
 
 observe hang
-read -r -a FROZEN < <(pod_process kyverno "$(kyverno_pod)")
-docker exec "${FROZEN[0]}" kill -STOP "${FROZEN[1]}"
+pod=$(kyverno_pod)
+target=$(admission_target "$pod") || exit "$INCONCLUSIVE"
+FROZEN=("$pod" "$target")
+signal_admission STOP "${FROZEN[@]}"
 check C8 "while Kyverno hangs, a signed Pod is refused" no_answer
 check C8 "another namespace still accepts Pods" attempt default
 check C8 "the running workload keeps serving" works
@@ -92,8 +94,8 @@ observed
 check C8 "hang: no forbidden Pod was accepted in any sample" stayed_closed closed
 
 observe crash
-pod=$(kyverno_pod); read -r node pid < <(pod_process kyverno "$pod")
-docker exec "$node" kill -KILL "$pid"
+pod=$(kyverno_pod)
+crash_admission "$pod"
 check C8 "crash: unsigned Pods are refused until Kyverno judges again" closed_until 0 outage_met
 check C8 "both policies judge again after the crash" eventually 60 judged_again
 check C8 "it was a restart of the container in the same Pod" yields "$pod" kyverno_pod

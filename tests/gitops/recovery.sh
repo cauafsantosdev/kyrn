@@ -99,8 +99,8 @@ start_of() {  # <round> <pod|process>
     ask_directly "$base.direct" "$NODE" "$IP"; n=0
   else
     locate "$pod"; ask_directly "$base.direct" "$NODE" "$IP"; sleep 0.5
-    n=$(($(restarts "$pod") + 1)); read -r _ pid < <(pod_process kyverno "$pod")
-    docker exec "$NODE" kill -KILL "$pid"
+    n=$(($(restarts "$pod") + 1))
+    crash_admission "$pod" "$NODE" || return "$INCONCLUSIVE"
   fi
   eventually 180 ready "$pod" "$n" >/dev/null && eventually 30 judges "$base.direct" >/dev/null || complete=false
   stop_direct; stop_observers

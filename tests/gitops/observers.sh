@@ -88,3 +88,48 @@ webhook_changes() {  # <undisturbed> <events...>
     LC_ALL=C sort | uniq -c | sed 's/^ *//' | paste -sd';'
 }
 webhook_events() { jq -r .type "$@" | LC_ALL=C sort | uniq -c | awk '{print $2 "=" $1}' | paste -sd' '; }
+
+# Pin the running admission container. A restart in progress invalidates the
+# observation. Never retry a signal against the replacement.
+admission_target() {
+  local pod=$1 node uid cid pid tasks identity
+  identity=$(kc -n kyverno get pod "$pod" -o json | jq -er --arg pod "$pod" '
+    select(.metadata.name==$pod and .metadata.namespace=="kyverno" and
+           .metadata.deletionTimestamp==null and
+           .metadata.labels["app.kubernetes.io/component"]=="admission-controller")
+    | .status.containerStatuses as $s
+    | select(($s|length)==1 and $s[0].name=="kyverno" and ($s[0].state.running|type)=="object")
+    | [.spec.nodeName, .metadata.uid, ($s[0].containerID|capture("^containerd://(?<id>[a-f0-9]{64})$").id)]
+    | select(all(.[]; type=="string" and test("^[a-z0-9.-]+$"))) | join(" ")') || return 1
+  read -r node uid cid <<< "$identity"
+  is_expected_node "$node" || return 1
+  pid=$(docker exec "$node" crictl inspect -o json "$cid" |
+    jq -er --arg cid "$cid" --arg uid "$uid" --arg pod "$pod" '
+      .status as $s | $s.labels as $l
+      | select($s.id==$cid and $s.state=="CONTAINER_RUNNING" and $s.metadata.name=="kyverno"
+          and $l["io.kubernetes.pod.uid"]==$uid and $l["io.kubernetes.pod.name"]==$pod
+          and $l["io.kubernetes.pod.namespace"]=="kyverno")
+      | .info.pid | numbers | select(.>1 and .<=4194304 and floor==.)') || return 1
+  tasks=$(docker exec "$node" ctr -n k8s.io tasks ls) || return 1
+  awk -v id="$cid" -v pid="$pid" '$1==id {n++; ok=($2==pid && $3=="RUNNING")} END {exit !(n==1 && ok)}' <<< "$tasks" || return 1
+  echo "$identity $pid"
+}
+
+# Address only the init task by full ID. PID reuse cannot redirect a shell kill.
+signal_admission() {
+  local signal=$1 pod=$2 target node uid cid pid
+  case $signal in STOP|KILL|CONT) ;; *) return "$INCONCLUSIVE" ;; esac
+  if ! target=$(admission_target "$pod") || [[ $target != "$3" ]]; then
+    echo "Cannot confirm admission task for $pod ($signal)" >&2
+    return "$INCONCLUSIVE"
+  fi
+  read -r node uid cid pid <<< "$target"
+  docker exec "$node" ctr -n k8s.io tasks kill --signal "SIG$signal" "$cid" || return "$INCONCLUSIVE"
+}
+
+crash_admission() {
+  local target
+  target=$(admission_target "$1") || return "$INCONCLUSIVE"
+  [[ -z ${2:-} || ${target%% *} == "$2" ]] || return "$INCONCLUSIVE"
+  signal_admission KILL "$1" "$target"
+}
