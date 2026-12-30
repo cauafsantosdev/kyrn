@@ -35,6 +35,7 @@ check C6 "Argo CD restores that field" eventually 300 healed "$name" "$want"
 check C6 "and leaves the replicas of the autoscaler alone" replicas_are 2
 compared() { local at; at=$(test_app_json hpa | jq -r .status.reconciledAt); [[ $at > $1 ]] && echo "compared again at $at"; }
 at=$(test_app_json hpa | jq -r .status.reconciledAt)
+sleep 1.1   # that time has full seconds, and a comparison takes less than one
 kc -n argocd annotate applications.argoproj.io "kyrn-test-$RUN-hpa" argocd.argoproj.io/refresh=hard --overwrite >/dev/null
 check C6 "a further full comparison takes place" eventually 90 compared "$at"
 check C6 "it reports no drift" test_app_synced hpa

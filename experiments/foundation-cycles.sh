@@ -13,7 +13,7 @@ unset EVIDENCE_DIR
 evidence_open "cycles-$profile" "experiments/foundation-cycles.sh $profile $count"
 OUT=$EVIDENCE_DIR; unset EVIDENCE_DIR
 RC=1
-finish() { stop_sampler; EVIDENCE_DIR=$OUT evidence_close "$RC"; exit "$RC"; }
+finish() { stop_sampler; EVIDENCE_DIR=$OUT evidence_close "$RC"; exit "$EVIDENCE_STATUS"; }
 trap finish EXIT
 cd "$KYRN_ROOT"
 warm() { if [[ -d $KYRN_CACHE/images ]] && docker image inspect "$KIND_NODE_IMAGE" >/dev/null 2>&1; then echo warm; else echo cold; fi; }

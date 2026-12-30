@@ -17,7 +17,7 @@ OUT=$EVIDENCE_DIR; unset EVIDENCE_DIR
 INSTANCE=$(random_name r) PORT=$(random_port) SALT=$(openssl rand -hex 16)
 WORK=$KYRN_STATE_ROOT/reproduce-$INSTANCE IMAGE_ID='' RC=1
 state=$WORK/home/.local/state/kyrn/instances/$INSTANCE
-finish() { stop_sampler; EVIDENCE_DIR=$OUT evidence_close "$RC"; ((RC == 0)) || log "the copy is kept in $WORK"; exit "$RC"; }
+finish() { stop_sampler; EVIDENCE_DIR=$OUT evidence_close "$RC"; ((RC == 0)) || log "the copy is kept in $WORK"; exit "$EVIDENCE_STATUS"; }
 trap finish EXIT
 (umask 077; mkdir -p "$WORK/src" "$WORK/home")
 cd "$KYRN_ROOT" || exit
@@ -25,7 +25,7 @@ cd "$KYRN_ROOT" || exit
 export_sources() {
   scripts/source-files.sh > "$OUT/inventory.txt"
   tar -cf - -T "$OUT/inventory.txt" | tar -xf - -C "$WORK/src"
-  diff <(cd "$WORK/src" && find . -type f -printf '%P\n' | LC_ALL=C sort) "$OUT/inventory.txt" || return 1
+  diff <(cd "$WORK/src" && find . ! -type d -printf '%P\n' | LC_ALL=C sort) "$OUT/inventory.txt" || return 1
   if grep -E '(^|/)(AGENTS|CLAUDE|GEMINI)[^/]*\.md$|(^|/)\.(git|agents|claude|codex|agent)/|kubeconfig$|\.(pem|key)$' "$OUT/inventory.txt"; then echo "private files in the inventory"; return 1; fi
   (cd "$WORK/src" && xargs -a "$OUT/inventory.txt" -d '\n' sha256sum) > "$OUT/inventory.sha256"
   echo "$(wc -l < "$OUT/inventory.txt") files, inventory $(sha256sum < "$OUT/inventory.sha256" | cut -c1-16)"

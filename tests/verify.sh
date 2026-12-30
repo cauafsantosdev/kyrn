@@ -27,7 +27,7 @@ plan() {  # <mode> <stack>
       [[ -n $2 ]] || die "the reference workload is not deployed"
       printf '%s\n' "workload/e2e --replace-database" "workload/reliability --interrupt"
       # Under Argo CD a release is a commit, so a local build cannot be deployed.
-      if [[ $2 == gitops ]]; then printf '%s\n' "gitops/release --interrupt" "gitops/failure --interrupt" "gitops/rekey --interrupt"
+      if [[ $2 == gitops ]]; then printf '%s\n' "gitops/release --interrupt" "gitops/failure --interrupt" "gitops/recovery --interrupt" "gitops/rekey --interrupt"
       else echo "workload/release --interrupt"; fi ;;
     repeat) echo repeatability ;;
     *) die "unknown mode: $1" ;;
@@ -46,6 +46,7 @@ case $mode in
 esac
 export INSTANCE
 evidence_open "$INSTANCE-$mode" "tests/verify.sh $mode: $(paste -sd, <<<"$groups")"
+end_on_signals
 load_images "$(expected_workers)" "$IMAGE_AGNHOST"
 rc=0
 if [[ $mode == disruptive ]]; then
@@ -57,4 +58,4 @@ else
   wait_all "${pids[@]}" || rc=1
 fi
 evidence_close "$rc"
-exit "$rc"
+exit "$EVIDENCE_STATUS"

@@ -15,7 +15,7 @@ unset EVIDENCE_DIR
 evidence_open "restore-$INSTANCE" "experiments/restore.sh"
 OUT=$EVIDENCE_DIR RC=1; unset EVIDENCE_DIR
 W=$(mktemp -d)
-trap 'rm -rf -- "$W"; EVIDENCE_DIR=$OUT evidence_close "$RC"; exit "$RC"' EXIT
+trap 'rm -rf -- "$W"; EVIDENCE_DIR=$OUT evidence_close "$RC"; exit "$EVIDENCE_STATUS"' EXIT
 export EVIDENCE_DIR=$OUT
 
 # In a subshell, because the lock of the instance has to be free for "make gitops".

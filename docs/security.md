@@ -25,7 +25,7 @@ Kyrn is a local development and learning platform for one trusted operator. It i
 
 Only on instances after `make gitops`, see [GitOps](gitops.md):
 
-- **Admission**: Pods in `kyrn-app` and `kyrn-data` need the signature of the exact publishing workflow. Unsigned images, images signed by another identity, tags, and unsigned init and ephemeral containers are refused. The check fails closed when Kyverno crashes or hangs, but [not when it is scaled to zero](gitops.md#admission).
+- **Admission**: Pods in `kyrn-app` and `kyrn-data` need the signature of the exact publishing workflow. Unsigned images, images signed by another identity, tags, unsigned init and ephemeral containers, and unsigned images that are only mounted as a volume are refused. The check fails closed when Kyverno crashes, hangs or is restarted, as far as [samples](gitops.md#admission) can show. This needs the pinned release candidate of Kyverno, because version 1.20.0 accepts everything for a moment after a start. It does [not fail closed when Kyverno is scaled to zero](gitops.md#admission).
 - **Argo CD**: projects limit sources, targets and kinds. Each synchronization acts as the account of its project. The controller cannot read the Secrets of the workload.
 - **Sealed Secrets**: after a key change the old key opens nothing in the cluster.
 

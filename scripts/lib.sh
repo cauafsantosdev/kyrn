@@ -396,6 +396,8 @@ assert_owned_docker() {
 kc() {
   "$KYRN_BIN/kubectl" --kubeconfig="$KCFG" --context="$KCTX" --request-timeout="${KC_TIMEOUT:-30s}" "$@"
 }
+# "kubectl wait" fails at once if a definition is so new that it has no conditions yet.
+crds_established() { KC_TIMEOUT=0 wait_for 60 "$# resource definitions established" kc wait --for=condition=Established --timeout=5s "$@"; }
 
 # absent <kubectl get arguments>: succeed only if the API server itself answers
 # NotFound. An unreachable server, an expired login or an empty answer fails.
@@ -503,12 +505,28 @@ kapply() { KC_TIMEOUT=60s kc apply --server-side --field-manager=kyrn-bootstrap 
 
 rollout() { KC_TIMEOUT=0 kc -n "$1" rollout status "$2" --timeout="${3:-180s}" >/dev/null && log "ok    $1/$2 rolled out"; }
 
-# Fingerprint of everything that affects behaviour. Prose is left out.
-source_fingerprint() {
+# One line for each source file: "<mode> <SHA-256> <path>", with the modes of Git. For a
+# link (120000) the target is hashed, not the content behind it.
+source_manifest() {
   local files
-  files=$("$KYRN_ROOT/scripts/source-files.sh" | grep -v '\.md$')
-  (cd "$KYRN_ROOT" && tr '\n' '\0' <<<"$files" | xargs -0 sha256sum) | sha256sum | cut -d' ' -f1
+  # Explicit, because errexit is off when a caller tests the status.
+  files=$("$KYRN_ROOT/scripts/source-files.sh") && [[ -n $files ]] || return 1
+  (
+    cd "$KYRN_ROOT"
+    declare -A git_mode=(); local flags path sum plain=()
+    while read -r flags path; do
+      case $flags in l*) git_mode[$path]=120000; continue ;; ???x*) git_mode[$path]=100755 ;; *) git_mode[$path]=100644 ;; esac
+      plain+=("$path")
+    done < <(tr '\n' '\0' <<<"$files" | xargs -0 stat -c '%A %n' --)
+    {
+      sha256sum -- "${plain[@]}"
+      for path in "${!git_mode[@]}"; do [[ ${git_mode[$path]} != 120000 ]] || { sum=$(readlink -n -- "$path" | sha256sum); echo "${sum%% *}  $path"; }; done
+    } | while read -r sum path; do echo "${git_mode[$path]} $sum $path"; done | LC_ALL=C sort -k3
+  )
 }
+# Fingerprint of everything that affects behaviour. Prose is left out.
+functional() { sed '/\.md$/d'; }
+source_fingerprint() { source_manifest | functional | sha256sum | cut -d' ' -f1; }
 
 # Print diagnostics when a script fails after arming this. A trap is used because
 # "function || handler" would silently disable errexit inside the function.

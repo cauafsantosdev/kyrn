@@ -104,7 +104,7 @@ apply_sealed() {  # <sealing directory>
 }
 install_sealed_secrets() {  # <key ID>
   render_sealed_secrets "$1" | kapply -
-  KC_TIMEOUT=0 kc wait --for=condition=Established --timeout=60s crd/sealedsecrets.bitnami.com >/dev/null
+  crds_established crd/sealedsecrets.bitnami.com
   rollout sealed-secrets deployment/sealed-secrets
 }
 
@@ -115,7 +115,7 @@ install_argocd() {  # <directory with the rendered manifests>
     openssl rand -hex 24 | tr -d '\n' | kc -n argocd create secret generic argocd-redis --from-file=auth=/dev/stdin >/dev/null
   fi
   kapply "$1/70-argocd.yaml"
-  KC_TIMEOUT=0 kc wait --for=condition=Established --timeout=60s crd/applications.argoproj.io crd/appprojects.argoproj.io >/dev/null
+  crds_established crd/applications.argoproj.io crd/appprojects.argoproj.io
   # Access rules and projects exist before anything can be synchronized.
   kapply "$1/71-access.yaml"
   kapply "$1/72-projects.yaml"
@@ -197,14 +197,29 @@ release_bootstrap_fields() {
 }
 bootstrap_leftovers() { with_managers leftover; }
 # The Sealed Secrets controller writes a Secret without claiming equal values, so an
-# empty apply would delete them. Only the entry of the old manager is removed.
+# empty apply would delete them. Only the entries of the old manager are removed.
 release_secret_fields() {
-  local s object index
+  local s object patch left
   for s in "${SEALED_SECRETS[@]}"; do
     object=$(kc -n "${s%/*}" get secret "${s#*/}" --show-managed-fields -o json)
-    index=$(jq -r '[.metadata.managedFields[]?.manager]|index("kyrn-bootstrap") // empty' <<<"$object")
-    [[ -z $index ]] || jq -c --argjson i "$index" '[{op:"test",path:"/metadata/resourceVersion",value:.metadata.resourceVersion},{op:"remove",path:"/metadata/managedFields/\($i)"}]' <<<"$object" |
+    # From the last entry to the first, so that the positions stay valid.
+    patch=$(jq -c '[.metadata.managedFields // []|to_entries[]|select(.value.manager=="kyrn-bootstrap").key]|reverse|map({op:"remove",path:"/metadata/managedFields/\(.)"})' <<<"$object")
+    [[ $patch != '[]' ]] || continue
+    jq -c --argjson remove "$patch" '[{op:"test",path:"/metadata/resourceVersion",value:.metadata.resourceVersion}]+$remove' <<<"$object" |
       kc -n "${s%/*}" patch secret "${s#*/}" --type=json --patch-file=/dev/stdin >/dev/null
+  done
+  left=$(secret_leftovers)
+  [[ -z $left ]] || die "bootstrap still owns fields of: $(paste -sd, <<<"$left")"
+}
+# Argo CD neither manages nor sees the four Secrets, so managed_objects does not
+# contain them. Prints names only, never data. A Secret that cannot be read, or that
+# nobody owns, is an error and not a clean answer.
+secret_leftovers() {
+  local s object
+  for s in "${SEALED_SECRETS[@]}"; do
+    object=$(kc -n "${s%/*}" get secret "${s#*/}" --show-managed-fields -o json) || return 1
+    jq -e '(.metadata.managedFields // [])|length>0' <<<"$object" >/dev/null || { log "no owner is recorded for Secret $s"; return 1; }
+    leftover Secret "${s%/*}" "${s#*/}" <<<"$object"
   done
 }
 # The migration Job of the last "make deploy" is not in Git. It has finished.

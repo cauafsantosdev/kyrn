@@ -5,9 +5,13 @@
 # at all and leave a sentinel outside the private state intact.
 # shellcheck source=tests/lib.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
-W=$(mktemp -d); W=$(realpath "$W")
+# "openssl s_server -unix" accepts at most 31 bytes for the path of its socket, and a
+# socket address at most 107. The paths here are longer than both, as with a long TMPDIR,
+# so every run shows that nothing depends on a short one.
+TOP=$(mktemp -d); TOP=$(realpath "$TOP")
+W=$TOP/$(printf 'deep%.0s' {1..30}); mkdir -m 700 "$W"
 SOCKET_PID=''
-cleanup() { local rc=$?; [[ -z $SOCKET_PID ]] || kill "$SOCKET_PID" 2>/dev/null || true; touch "$W/world/go" 2>/dev/null || true; rm -rf -- "$W"; exit "$rc"; }
+cleanup() { local rc=$?; [[ -z $SOCKET_PID ]] || kill "$SOCKET_PID" 2>/dev/null || true; touch "$W/world/go" 2>/dev/null || true; rm -rf -- "$TOP"; exit "$rc"; }
 trap cleanup EXIT
 export WORLD=$W/world
 SRC=$W/src HOME_FX=$W/state INST=$W/state/instances/fx OUTSIDE=$W/outside
@@ -35,9 +39,10 @@ hold() { [[ -e $WORLD/hold ]] || return 0; touch "$WORLD/held"; bash -c 'until [
 STUB
 
 # --- fixtures -------------------------------------------------------------------
-(cd "$W" && exec openssl s_server -unix "$W/docker.sock" -nocert) >/dev/null 2>&1 & SOCKET_PID=$!
+# The relative name keeps the address short. The scripts only test that the socket exists.
+(cd "$W" && exec openssl s_server -unix docker.sock -nocert) >/dev/null 2>&1 & SOCKET_PID=$!
 has_socket() { [[ -S $W/docker.sock ]]; }
-eventually 10 has_socket >/dev/null
+eventually 10 has_socket >/dev/null || die "the test socket could not be created: $W/docker.sock"
 
 new_world() {
   rm -rf "$WORLD" "$HOME_FX"; mkdir -m 700 "$WORLD" "$HOME_FX"
@@ -400,7 +405,7 @@ check A1 "make rekey refuses an instance without Sealed Secrets" unmanaged
 GITOPS_PLAN=$SAFE_PLAN,gitops/projects,gitops/admission,gitops/drift
 check A1 "make verify adds the GitOps groups on such an instance" plan_is "$GITOPS_PLAN" tests/verify.sh --plan default gitops
 check A1 "make resilience replaces the release group on such an instance" plan_is \
-  "workload/e2e --replace-database,workload/reliability --interrupt,gitops/release --interrupt,gitops/failure --interrupt,gitops/rekey --interrupt" tests/verify.sh --plan disruptive gitops
+  "workload/e2e --replace-database,workload/reliability --interrupt,gitops/release --interrupt,gitops/failure --interrupt,gitops/recovery --interrupt,gitops/rekey --interrupt" tests/verify.sh --plan disruptive gitops
 for g in gateway isolation e2e reliability release; do cp "$SRC/tests/foundation/network.sh" "$SRC/tests/workload/$g.sh"; done
 executed() {  # <expected groups> <make target> [NAME=value...]
   ready_instance; set_state STACK reference

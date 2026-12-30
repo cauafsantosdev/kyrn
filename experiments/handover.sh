@@ -14,7 +14,7 @@ unset EVIDENCE_DIR
 evidence_open "handover-$profile" "experiments/handover.sh $profile"
 OUT=$EVIDENCE_DIR RC=1 ETCD='' PROBE=''; unset EVIDENCE_DIR
 end() { [[ -z $1 ]] || { kill "$1" 2>/dev/null; wait "$1"; } || true; }
-finish() { end "$PROBE"; end "$ETCD"; stop_sampler; EVIDENCE_DIR=$OUT evidence_close "$RC"; exit "$RC"; }
+finish() { end "$PROBE"; end "$ETCD"; stop_sampler; EVIDENCE_DIR=$OUT evidence_close "$RC"; exit "$EVIDENCE_STATUS"; }
 trap finish EXIT
 cd "$KYRN_ROOT" || exit
 INSTANCE=$(random_name h) HTTP_PORT=$(random_port)
@@ -33,6 +33,20 @@ records() {
   kc -n kyrn-data exec postgres-0 -c postgres -- psql -X -At -U postgres -d kyrn -c 'SELECT * FROM jobs ORDER BY id' \
     -c 'SELECT * FROM job_attempts ORDER BY job_id, attempt' -c 'SELECT * FROM job_results ORDER BY job_id' | tee >(wc -l >&2) | sha256sum
 }
+# The four Secrets are not in Argo CD, so they are compared here. The values stay in
+# this process: only names, or the number of equal Secrets, are printed or stored.
+secret_state() {  # one line for each Secret: name, UID, type and a hash of its data
+  local s; for s in "${SEALED_SECRETS[@]}"; do
+    kc -n "${s%/*}" get secret "${s#*/}" -o json | jq -cS '[.metadata.uid,.type,.data]' | { read -r o; echo "$s $(sha256sum <<<"$o")"; }
+  done
+}
+same_secrets() { local now; now=$(inside secret_state) || return 1; [[ $(wc -l <<<"$now") == 4 && $now == "$1" ]] && echo "4 Secrets, same identity and data"; }
+sealed_owners() {
+  local s; for s in "${SEALED_SECRETS[@]}"; do
+    kc -n "${s%/*}" get secret "${s#*/}" -o json | jq -r --arg s "$s" 'select([.metadata.ownerReferences[]?|select(.controller and .kind=="SealedSecret")|.name]==[.metadata.name])|$s'
+  done
+}
+FOUR=$(printf '%s\n' "${SEALED_SECRETS[@]}") OWNED=$(printf 'Secret %s\n' "${SEALED_SECRETS[@]}")
 contents() { with_managers content; }
 content() {
   local o; o=$(cat)
@@ -62,6 +76,8 @@ READY=$(date +%s)
 experiments/etcd.sh "kyrn-$INSTANCE" "$OUT/etcd.csv" & ETCD=$!
 check G4 "deployed by bootstrap" quietly "$OUT/deploy.log" bootstrap/deploy.sh
 check G4 "jobs are stored" quietly "$OUT/e2e.log" env EVIDENCE_DIR="$OUT/e2e" tests/verify.sh workload/e2e
+check G4 "control: bootstrap owns fields of the four Secrets" yields "$OWNED" inside secret_leftovers
+SECRETS=$(inside secret_state)
 inside identities > "$OUT/identities-before"; inside records > "$OUT/records-before"
 tests/workload/prober.sh run "$OUT/requests" 500 bash -c status_of & PROBE=$!
 check G4 "one run of make gitops hands the instance over" quietly "$OUT/gitops.log" bootstrap/gitops.sh
@@ -70,11 +86,21 @@ check G4 "no external request failed meanwhile" no_failure
 inside identities > "$OUT/identities-after"; inside records > "$OUT/records-after"
 check G4 "volume, database, services, gateway and CRDs are the same objects" cmp "$OUT/identities-before" "$OUT/identities-after"
 check G4 "the database records are the same" cmp "$OUT/records-before" "$OUT/records-after"
-check G4 "bootstrap owns no field any more" yields "" inside bootstrap_leftovers
+check G4 "bootstrap owns no field of the managed objects any more" yields "" inside bootstrap_leftovers
+check G4 "bootstrap owns no field of the four Secrets any more" yields "" inside secret_leftovers
+check G4 "each Secret belongs to its sealed form" yields "$FOUR" inside sealed_owners
+check G4 "the four Secrets are the same objects with the same data" same_secrets "$SECRETS"
 inside contents > "$OUT/contents-1"
 check G4 "a second full synchronization succeeds" quietly "$OUT/sync.log" inside sync_all
 inside contents > "$OUT/contents-2"
 check G4 "it changed no object" cmp "$OUT/contents-1" "$OUT/contents-2"
+check G4 "the four Secrets are still the same and free of the old owner" same_secrets "$SECRETS"
+check G4 "bootstrap has not come back to them" yields "" inside secret_leftovers
+# The old owner writes one Secret again, with equal data. Only this check can see it.
+relapse() { inside apply_secret kyrn-app/worker-database; yields "Secret kyrn-app/worker-database" inside secret_leftovers; }
+check G4 "control: a Secret that bootstrap writes again is noticed" relapse
+repaired() { inside release_secret_fields && yields "" inside secret_leftovers && same_secrets "$SECRETS"; }
+check G4 "and released again without a change of its data" repaired
 check G4 "make deploy is refused" refuses "Argo CD manages the workload" bootstrap/deploy.sh
 check G4 "etcd kept its leader and the control plane did not restart" steady
 end "$ETCD"; ETCD=''

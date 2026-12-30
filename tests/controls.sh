@@ -136,3 +136,85 @@ run_groups() {  # <expected status> <expected summary> <group...>
 check B2 "M10 control: a passing run" run_groups 0 "PASS=1" good
 check B2 "M10: an early failure is not hidden by a later success" run_groups 1 "FAIL=1 PASS=1" bad good
 check B2 "M10: a late failure is reported as well" run_groups 1 "FAIL=1 PASS=1" good bad
+
+# Sources that change while a run is going on. The results stay, the run does not count.
+mkdir "$copy/etc"; echo one > "$copy/etc/setting"; cp "$copy/etc/setting" "$copy/etc/other"; echo text > "$copy/etc/note.md"
+ln -s setting "$copy/etc/link"
+invalidated() {  # <changed file> <command in the copy, run by a test group>
+  local rc=0; rm -rf "$W/ev"
+  # shellcheck disable=SC2016  # expanded by the generated script
+  printf '#!/usr/bin/env bash\nsource "$(dirname -- "$0")/lib.sh"\ncheck X "group" true\ncd "$KYRN_ROOT"\n%s\n' "$2" > "$copy/tests/edit.sh"; chmod +x "$copy/tests/edit.sh"
+  env -u EVIDENCE_RUN -u EVIDENCE_FILE -u EVIDENCE_GROUP EVIDENCE_DIR="$W/ev" KYRN_STATE_HOME="$W/st/kyrn" "$copy/tests/run.sh" edit good >/dev/null 2>&1 || rc=$?
+  equals "$rc $(jq -r '"\(.exit_status) \(.summary) \(.sources_unchanged) \(.changed_sources|join(","))"' "$W/ev/run.json")" "75 75 INCONCLUSIVE=1 PASS=2 false $1" || return 1
+  equals "$(jq -r 'select(.gate=="SRC").detail' "$W/ev/results.jsonl")" "$1" >/dev/null
+}
+check B2 "sources: a changed file invalidates a run that passed" invalidated etc/setting 'echo two > etc/setting'
+check B2 "sources: a file that is changed and changed back is noticed" invalidated etc/setting 'cp etc/setting /dev/shm/k.$$; echo three > etc/setting; cat /dev/shm/k.$$ > etc/setting; rm /dev/shm/k.$$'
+check B2 "sources: a changed file mode is noticed" invalidated etc/other 'chmod +x etc/other'
+check B2 "sources: another target of a link is noticed, also with equal content" invalidated etc/link 'cp etc/setting etc/other2; ln -sfn other etc/link; rm etc/other2'
+check B2 "sources: a new file is noticed" invalidated etc/new 'echo new > etc/new'
+check B2 "sources: a removed file is noticed" invalidated etc/new 'rm etc/new'
+# The files inside keep their content, mode and times.
+check B2 "sources: a directory that is replaced and put back is noticed" invalidated etc/ 'mv etc away; cp -a away etc; echo other > etc/setting; rm -r etc; mv away etc'
+check B2 "sources: a file that is added and removed again is noticed" invalidated etc/ 'echo x > etc/extra; rm etc/extra'
+check B2 "sources: a project directory that is replaced and put back is noticed" invalidated . 'mv ../copy ../away; cp -a ../away ../copy; rm -r ../copy; mv ../away ../copy'
+check B2 "sources: a link that leaves the tree is noticed" invalidated "(source-files: absolute link: etc/link)" 'ln -sfn /etc/hostname etc/link'
+ln -sfn setting "$copy/etc/link"
+# shellcheck disable=SC2016  # expanded by the generated script
+printf '#!/usr/bin/env bash\nsource "$(dirname -- "$0")/lib.sh"\ncheck X "prose" true\necho more >> "$KYRN_ROOT/etc/note.md"\n' > "$copy/tests/prose.sh"; chmod +x "$copy/tests/prose.sh"
+check B2 "sources control: prose does not count" run_groups 0 "PASS=1" prose
+mkdir "$copy/doc"; echo a > "$copy/doc/a.md"
+# shellcheck disable=SC2016  # expanded by the generated script
+printf '#!/usr/bin/env bash\nsource "$(dirname -- "$0")/lib.sh"\ncheck X "output" true\ncd "$KYRN_ROOT"\ntouch doc/b.md out; rm doc/b.md out\n' > "$copy/tests/output.sh"; chmod +x "$copy/tests/output.sh"
+check B2 "sources control: prose and local output that come and go do not count" run_groups 0 "PASS=1" output
+rm -r "$copy/doc"
+# A run that is told to stop: the group cleans up, its observations stay, and the run
+# neither passes nor looks unfinished.
+interrupted() {  # <signal> <status>
+  local rc=0 p; rm -rf "$W/ev"
+  # shellcheck disable=SC2016  # expanded by the generated script
+  printf '#!/usr/bin/env bash\nsource "$(dirname -- "$0")/lib.sh"\ntrap "echo cleaned >> $EVIDENCE_DIR/long.samples" EXIT\ncheck X "group" true\necho sample > "$EVIDENCE_DIR/long.samples"\ncheck X "long" sleep 30\n' > "$copy/tests/long.sh"; chmod +x "$copy/tests/long.sh"
+  env -u EVIDENCE_RUN -u EVIDENCE_FILE -u EVIDENCE_GROUP EVIDENCE_DIR="$W/ev" KYRN_STATE_HOME="$W/st/kyrn" setsid "$copy/tests/run.sh" long good >/dev/null 2>&1 & p=$!
+  eventually 20 test -s "$W/ev/long.samples" >/dev/null || return 1
+  kill "-$1" "$p"; wait "$p" || rc=$?
+  equals "$rc $(jq -r '"\(.exit_status) \(.summary) \(has("finished"))"' "$W/ev/run.json") $(paste -sd, "$W/ev/long.samples")" "$2 $2 INCONCLUSIVE=1 PASS=1 true sample,cleaned" || return 1
+  equals "$(find "$W/ev" -name '.*' -type f -o -name '.*' -type p | wc -l)" 0 >/dev/null
+}
+check B2 "evidence: an interrupted run keeps its observations and is closed" interrupted TERM 143
+failed_too() {
+  local rc=0; rm -rf "$W/ev"
+  env -u EVIDENCE_RUN -u EVIDENCE_FILE -u EVIDENCE_GROUP EVIDENCE_DIR="$W/ev" KYRN_STATE_HOME="$W/st/kyrn" "$copy/tests/run.sh" bad edit >/dev/null 2>&1 || rc=$?
+  equals "$rc $(jq -r '"\(.exit_status) \(.summary) \(.sources_unchanged)"' "$W/ev/run.json")" "1 1 FAIL=1 INCONCLUSIVE=1 PASS=1 false"
+}
+check B2 "sources: a failed run stays failed when it is invalidated as well" failed_too
+ln -sfn setting "$copy/etc/link"
+
+# --- the list of sources ----------------------------------------------------------
+lists() { (cd "$1" && scripts/source-files.sh); }
+manifest_of() { env KYRN_STATE_HOME="$W/st/kyrn" bash -c 'source "$1/scripts/lib.sh"; source_manifest' - "$1"; }
+exported() {  # the project itself, copied without Git
+  mkdir "$W/export"; (cd "$KYRN_ROOT" && scripts/source-files.sh | tar -cf - -T -) | tar -xf - -C "$W/export"
+  diff <(manifest_of "$KYRN_ROOT") <(manifest_of "$W/export") | head -5
+  cmp -s <(manifest_of "$KYRN_ROOT") <(manifest_of "$W/export") && echo "$(lists "$W/export" | wc -l) files, $(find "$W/export" -type l | wc -l) links"
+}
+check B2 "sources: an exported copy has the same files, links, modes and contents" exported
+repo=$W/repo; mkdir -p "$repo/scripts" "$repo/a"; cp "$KYRN_ROOT/scripts/source-files.sh" "$repo/scripts/"
+echo x > "$repo/a/plain"; echo x > "$repo/a/näme with space"; echo '*.log' > "$repo/.gitignore"; echo x > "$repo/a/out.log"; ln -s plain "$repo/a/good"
+git -C "$repo" init -q; git -C "$repo" add -A
+WANT=$'.gitignore\na/good\na/näme with space\na/plain\nscripts/source-files.sh'
+check B2 "sources control: links and unusual names are listed" yields "$WANT" lists "$repo"
+omits() {  # <expected error> <command in a/ that spoils the tree>
+  (cd "$repo/a" && eval "$2"); local rc=0
+  refuses "$1" lists "$repo" || rc=1
+  rm -rf "$repo/a/bad" "$repo/a/"$'x\ny'; return "$rc"
+}
+check B2 "sources: an absolute link is refused" omits "absolute link: a/bad" "ln -s '$repo/a/plain' bad"
+check B2 "sources: a link out of the tree is refused" omits "does not lead to a listed file: a/bad" 'ln -s ../../nothing bad; echo x > ../../nothing'
+check B2 "sources: a dead link is refused" omits "leads nowhere: a/bad" 'ln -s missing bad'
+check B2 "sources: a link to an ignored file is refused" omits "does not lead to a listed file: a/bad" 'ln -s out.log bad'
+check B2 "sources: a link to a directory is refused" omits "does not lead to a listed file: a/bad" 'ln -s ../scripts bad'
+check B2 "sources: a name with a line break is refused" omits "unsupported name" 'touch "x
+y"'
+rm -rf "$repo/.git" "$repo/a/out.log"
+check B2 "sources: a special file in an exported copy is refused" omits "neither a regular file nor a link: a/bad" 'mkfifo bad'
+check B2 "sources control: the exported copy lists the same" yields "$WANT" lists "$repo"

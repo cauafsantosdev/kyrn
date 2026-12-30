@@ -9,7 +9,7 @@ require_local_docker
 unset EVIDENCE_DIR
 evidence_open "integration-$profile" "experiments/integration.sh $profile"
 OUT=$EVIDENCE_DIR RC=1; unset EVIDENCE_DIR
-finish() { stop_sampler; EVIDENCE_DIR=$OUT evidence_close "$RC"; exit "$RC"; }
+finish() { stop_sampler; EVIDENCE_DIR=$OUT evidence_close "$RC"; exit "$EVIDENCE_STATUS"; }
 trap finish EXIT
 cd "$KYRN_ROOT" || exit
 INSTANCE=$(random_name i) HTTP_PORT=$(random_port)

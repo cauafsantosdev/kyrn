@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Open-loop availability probe. A request starts at every interval, whether or
 # not earlier ones have finished, so a slow answer cannot hide an outage.
-#   prober.sh run <samples> <interval ms> <command...>   the command prints a status
+#   prober.sh run <samples> <interval ms> <command...>   the command prints a status;
+#                                    PROBE_N holds the number of the request
 #   prober.sh summary <samples> <interval ms>
 # Samples: "start <n> <monotonic ms> <UTC>", "result <n> <status> <duration ms>"
 # and a final "end <number started>". The summary exits with 75 (inconclusive)
@@ -16,7 +17,7 @@ run() {
   trap 'stop=1' TERM INT
   one() {
     local t status; t=$(mono_ms)
-    status=$("$@" 2>/dev/null) || status=${status:-error}
+    status=$(PROBE_N=$n "$@" 2>/dev/null) || status=${status:-error}
     echo "result $n ${status:-empty} $(($(mono_ms) - t))" >> "$file"
   }
   begin=$(mono_ms)

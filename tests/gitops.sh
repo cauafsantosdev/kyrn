@@ -135,6 +135,42 @@ check C1 "the default project allows nothing and no project uses a wildcard" clo
 root_project() { equals "$(jq -c 'select(.metadata.name=="root").spec|[[.destinations[].namespace],.namespaceResourceWhitelist]' "$W/projects.json")" '[["argocd"],[{"group":"argoproj.io","kind":"Application"}]]'; }
 check C1 "the root project holds Applications only" root_project
 
+# --- the four Secrets at a handover -------------------------------------------------
+# Recorded objects stand for the cluster. A patch is applied by kubectl itself.
+mkdir "$W/secrets"
+recorded() {  # <manager...>: the four Secrets, with these entries in each
+  local s; for s in "${SEALED_SECRETS[@]}"; do
+    jq -n --arg s "$s" '{apiVersion:"v1",kind:"Secret",metadata:{namespace:($s|split("/")[0]),name:($s|split("/")[1]),resourceVersion:"7",
+      managedFields:[$ARGS.positional[]|{manager:.,operation:"Update"}]},data:{password:"U0VOVElORUw="}}' --args "$@" > "$W/secrets/${s/\//.}"
+  done
+}
+leftovers() (  # <function...>: with recorded Secrets in place of the cluster
+  # shellcheck disable=SC2329  # called by the functions under test
+  kc() {
+    local f="$W/secrets/$2.$5"
+    if [[ $3 == get ]]; then cat "$f"; else cat > "$W/patch"; offline_kubectl patch --local -f "$f" --type=json --patch-file="$W/patch" --show-managed-fields -o json > "$f.new" && mv "$f.new" "$f"; fi
+  }
+  "$@"
+)
+FOUR=$(printf 'Secret %s\n' "${SEALED_SECRETS[@]}")
+recorded kubectl-annotate kyrn-bootstrap controller
+check C1 "handover control: the old owner is found on all four Secrets" yields "$FOUR" leftovers secret_leftovers
+silent() { local out; out=$(leftovers secret_leftovers 2>&1); [[ -n $out && ! $out =~ SENTINEL|U0VOVElORUw|password ]] && echo "names only"; }
+check C1 "handover: the check shows no content of a Secret" silent
+recorded controller; jq '.metadata.managedFields+=[{manager:"kyrn-bootstrap",operation:"Apply"}]' "$W/secrets/kyrn-app.worker-database" > "$W/one"; mv "$W/one" "$W/secrets/kyrn-app.worker-database"
+check C1 "handover: a single Secret with the old owner is found" yields "Secret kyrn-app/worker-database" leftovers secret_leftovers
+recorded kyrn-bootstrap controller kyrn-bootstrap kubectl-annotate
+released() {
+  leftovers release_secret_fields || return 1
+  equals "$(jq -rs 'map([.metadata.managedFields[].manager]|join("+"))|unique|join(",") ' "$W"/secrets/*) $(jq -rs 'map(.data.password)|unique|join(",")' "$W"/secrets/* | base64 -d)" "controller+kubectl-annotate SENTINEL"
+}
+check C1 "handover: every entry of the old owner is removed, the others and the data stay" released
+check C1 "handover: then no Secret belongs to the old owner" yields "" leftovers secret_leftovers
+rm "$W/secrets/kyrn-app.api-database"
+missing_secret() { ! leftovers secret_leftovers >/dev/null 2>&1 && echo "an error, not a clean answer"; }
+check C1 "handover: a Secret that cannot be read is an error" missing_secret
+recorded; check C1 "handover: a Secret without any recorded owner is an error" refuses "no owner is recorded" leftovers secret_leftovers
+
 # --- pins -----------------------------------------------------------------------------------------
 all_pinned() {
   local out=$W/p bad images f a files=()
@@ -197,9 +233,10 @@ check C2 "no exception is in force" none_open
 # The tool returns 0 also when it evaluated nothing, so its counts are compared.
 printf 'apiVersion: cli.kyverno.io/v1alpha1\nkind: Values\nmetadata: {name: values}\nnamespaceSelector:\n' > "$W/values.yaml"
 for ns in kyrn-app kyrn-data envoy-gateway-system kyrn-test; do printf '  - {name: %s, labels: {kubernetes.io/metadata.name: %s}}\n' "$ns" "$ns" >> "$W/values.yaml"; done
-pod() {  # <namespace> <image> [init image] [ephemeral image]
-  jq -cn --arg ns "$1" --arg i "$2" --arg init "${3:-}" --arg e "${4:-}" '{apiVersion:"v1",kind:"Pod",metadata:{name:"p",namespace:$ns},
-    spec:({containers:[{name:"c",image:$i}]} + (if $init=="" then {} else {initContainers:[{name:"i",image:$init}]} end) + (if $e=="" then {} else {ephemeralContainers:[{name:"e",image:$e}]} end))}'
+pod() {  # <namespace> <image> [init image] [ephemeral image] [volume image]
+  jq -cn --arg ns "$1" --arg i "$2" --arg init "${3:-}" --arg e "${4:-}" --arg v "${5:-}" '{apiVersion:"v1",kind:"Pod",metadata:{name:"p",namespace:$ns},
+    spec:({containers:[{name:"c",image:$i}]} + (if $init=="" then {} else {initContainers:[{name:"i",image:$init}]} end) + (if $e=="" then {} else {ephemeralContainers:[{name:"e",image:$e}]} end)
+      + {volumes:([{name:"empty",emptyDir:{}}] + (if $v=="" then [] else [{name:"v",image:{reference:$v}}] end))})}'
 }
 # Without an answer from the registry or Sigstore there is no verdict. Only then the
 # question is asked again, at most three times.
@@ -231,11 +268,19 @@ verdict "signature: the pinned PostgreSQL is accepted" signature accepted "" kyr
 wait_all "${parallel[@]}" || exit 1; parallel=()
 verdict "signature: an unsigned init container is denied" signature denied "image of an init container is not signed" kyrn-app "$IMAGE_PUBLISHED" "$IMAGE_UNSIGNED"
 verdict "signature: an unsigned ephemeral container is denied" signature denied "image of an ephemeral container is not signed" kyrn-app "$IMAGE_PUBLISHED" "" "$IMAGE_UNSIGNED"
+verdict "signature: the published image as a volume is accepted" signature accepted "" kyrn-app "$IMAGE_PUBLISHED" "" "" "$IMAGE_PUBLISHED"
+verdict "signature: an unsigned image as a volume is denied" signature denied "image of a volume is not signed" kyrn-app "$IMAGE_PUBLISHED" "" "" "$IMAGE_UNSIGNED"
+wait_all "${parallel[@]}" || exit 1; parallel=()
+verdict "signature: a volume of another signer is denied" signature denied "no matching CertificateIdentity found" kyrn-app "$IMAGE_PUBLISHED" "" "" "$IMAGE_SIGNED_BUNDLE"
+verdict "signature: a volume by tag is denied" signature denied "does not have a digest" kyrn-app "$IMAGE_PUBLISHED" "" "" "$TAGGED"
+verdict "signature: the pinned PostgreSQL as a volume is accepted" signature accepted "" kyrn-data "$IMAGE_PUBLISHED" "" "" "$IMAGE_POSTGRES"
 verdict "another publisher: its own image is accepted" signature-other accepted "" kyrn-app "$IMAGE_SIGNED_BUNDLE"
 verdict "another publisher: the image of Kyrn is denied" signature-other denied "no matching CertificateIdentity found" kyrn-app "$IMAGE_PUBLISHED"
 verdict "signature: other namespaces are not its business" signature ignored "" kyrn-test "$IMAGE_UNSIGNED"
 verdict "gateway: the pinned Envoy is accepted" gateway-images accepted "" envoy-gateway-system "$IMAGE_ENVOY"
 verdict "gateway: another image is denied" gateway-images denied "not in the list of approved digests" envoy-gateway-system "$IMAGE_ENVOY" "$IMAGE_UNSIGNED"
+verdict "gateway: the pinned Envoy as a volume is accepted" gateway-images accepted "" envoy-gateway-system "$IMAGE_ENVOY" "" "" "$IMAGE_ENVOY"
+verdict "gateway: another image as a volume is denied" gateway-images denied "not in the list of approved digests" envoy-gateway-system "$IMAGE_ENVOY" "" "" "$IMAGE_UNSIGNED"
 wait_all "${parallel[@]}" || exit 1
 
 # --- sealing ---------------------------------------------------------------------------------------------
@@ -257,3 +302,46 @@ check C3 "a certificate of another key is noticed" spoiled "does not belong to t
 check C3 "a missing sealed file is noticed" spoiled "is missing" rm kyrn-app.api-database.json
 check C3 "a sealed file moved to another Secret is noticed" spoiled "cannot be opened" cp kyrn-app.api-database.json kyrn-app.worker-database.json
 check C3 "a readable key is noticed" spoiled "not a private regular file" chmod 644 tls.key
+
+# --- the observers of admission, without a cluster ------------------------------------
+# shellcheck source=tests/gitops/observers.sh
+source "$KYRN_ROOT/tests/gitops/observers.sh"
+O=$W/observers; mkdir "$O"
+RAW='{"metadata":{"name":"cfg"},"webhooks":[{"name":"a","failurePolicy":"Fail","matchConditions":[{"name":"m","expression":"true"}],
+    "namespaceSelector":{"matchExpressions":[{"key":"n","operator":"In","values":["kyrn-app"]}]},"rules":[{"apiGroups":[""],"apiVersions":["v1"],"operations":["CREATE"],"resources":["pods"]}],
+    "clientConfig":{"caBundle":"AAAA","service":{"name":"kyverno-svc","namespace":"kyverno","path":"/x","port":443}}},{"name":"b","failurePolicy":"Fail","clientConfig":{"caBundle":"AAAA"}}]}'
+hook() { jq -c "${1:-.}" <<<"$RAW" | jq -cS "$WEBHOOKS"; }  # [jq program that changes the configuration]
+hook > "$O/base"
+noticed() {  # <expected text> <event type> [jq program]
+  { jq -c '{type:"ADDED"}+.' "$O/base"; hook "${3:-.}" | jq -c --arg t "$2" '{type:$t}+.'; } > "$O/events"
+  yields "$1" webhook_changes "$O/base" "$O/events"
+}
+check C8 "watch control: the same content again is no change" noticed "" MODIFIED
+check C8 "watch control: another CA is no change" noticed "" MODIFIED '.webhooks[].clientConfig.caBundle="BBBB"'
+check C8 "watch: a deleted configuration" noticed "1 cfg deleted" DELETED
+check C8 "watch: a removed webhook" noticed "1 cfg without a" MODIFIED 'del(.webhooks[0])'
+check C8 "watch: empty rules" noticed "1 cfg: rules of a" MODIFIED '.webhooks[0].rules=[]'
+check C8 "watch: a rule without CREATE" noticed "1 cfg: rules of a" MODIFIED '.webhooks[0].rules[0].operations=["DELETE"]'
+check C8 "watch: another namespaceSelector" noticed "1 cfg: namespaceSelector of a" MODIFIED '.webhooks[0].namespaceSelector.matchExpressions[0].values=["other"]'
+check C8 "watch: an added objectSelector" noticed "1 cfg: objectSelector of a" MODIFIED '.webhooks[0].objectSelector={matchLabels:{x:"y"}}'
+check C8 "watch: another condition" noticed "1 cfg: matchConditions of a" MODIFIED '.webhooks[0].matchConditions[0].expression="false"'
+check C8 "watch: failurePolicy Ignore" noticed "1 cfg: failurePolicy of a" MODIFIED '.webhooks[0].failurePolicy="Ignore"'
+check C8 "watch: another target" noticed "1 cfg: clientConfig of a" MODIFIED '.webhooks[0].clientConfig.service.path="/y"'
+reverted() { { hook '.webhooks[0].rules=[]' | jq -c '{type:"MODIFIED"}+.'; jq -c '{type:"MODIFIED"}+.' "$O/base"; } > "$O/events"; yields "1 cfg: rules of a" webhook_changes "$O/base" "$O/events"; }
+check C8 "watch: a change that is taken back at once" reverted
+
+# A stand-in with the choice that the attempt script makes. The live groups check the
+# answers of the real one in the same way.
+cat > "$O/try" <<'T'
+#!/usr/bin/env bash
+ns=kyrn-app; ((PROBE_N % 2 == 0)) || ns=envoy-gateway-system; echo "denied:$ns"
+T
+chmod +x "$O/try"
+taking_turns() {
+  "$KYRN_ROOT/tests/workload/prober.sh" run "$O/samples" 50 "$O/try" & local p=$! out; sleep 2; kill -TERM "$p"; wait "$p"
+  alternates "$O/samples" || return 1
+  out=$(longest_pause "$O/samples"); ((out >= 90 && out <= 300)) && echo "$(counts "$O/samples"), each policy at least every $out ms"
+}
+check C8 "attempts: the two policies are asked in turn" taking_turns
+sed '0,/^result 4 .*/s//result 4 denied:envoy-gateway-system 1/' "$O/samples" > "$O/twice"
+check C8 "attempts: a policy that is asked twice in a row is noticed" refuses "request 4 asked denied:envoy-gateway-system" alternates "$O/twice"
